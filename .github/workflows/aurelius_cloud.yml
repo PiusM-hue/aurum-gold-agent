@@ -1,0 +1,28 @@
+name: AURELIUS Cloud News & Health Pulse
+
+on:
+  # Runs every 30 minutes during London & NY Gold sessions (Mon-Fri 07:00-19:00 UTC)
+  schedule:
+    - cron: "*/30 7-19 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  aurelius-pulse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Red-Folder USD Economic Calendar
+        env:
+          NEWS_GUARD_ENABLED: "true"
+        run: |
+          python -c "
+          from aurum.aurelius.news_guard import NewsGuard
+          res = NewsGuard().check()
+          print('Blocked:', res.blocked, '| Reason:', res.reason, '| Next:', res.next_high_impact_event)
+          "

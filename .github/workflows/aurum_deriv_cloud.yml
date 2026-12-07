@@ -1,0 +1,62 @@
+name: AURUM 24/7 Cloud Trader (Deriv + Gemini)
+
+on:
+  # Runs automatically every 15 minutes during London & NY Gold hours (Mon-Fri 07:00-19:00 UTC)
+  # Uses ~350-450 min/month — 100% inside GitHub Actions' 2,000 free min/month!
+  schedule:
+    - cron: "*/15 7-19 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Analyze & signal without placing real/demo orders"
+        required: false
+        default: "false"
+      ignore_session:
+        description: "Allow manual test run outside 07:00-19:00 UTC"
+        required: false
+        default: "true"
+
+# Prevent two cycles from ever overlapping
+concurrency:
+  group: aurum-deriv-trader
+  cancel-in-progress: false
+
+jobs:
+  trade-cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight cloud dependencies
+        run: pip install -r requirements-cloud.txt
+
+      - name: Run AURUM Cloud Cycle (AURELIUS + MIDAS on Deriv)
+        env:
+          LLM_PROVIDER: gemini
+          LLM_MODEL: gemini-3.5-flash-lite
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DERIV_API_TOKEN: ${{ secrets.DERIV_API_TOKEN }}
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID || '1089' }}
+          DERIV_SYMBOL: frxXAUUSD
+          DERIV_MULTIPLIER: "100"
+          # SAFETY LOCK: Keep 'false' on Demo. Flip secret DERIV_ALLOW_LIVE=true ONLY when ready for Live!
+          DERIV_ALLOW_LIVE: ${{ secrets.DERIV_ALLOW_LIVE || 'false' }}
+          RISK_PER_TRADE_PCT: "1.0"
+          DAILY_MAX_DRAWDOWN_PCT: "2.5"
+          COOLDOWN_AFTER_LOSS_MIN: "20"
+          AUTO_BREAKEVEN_R: "0.8"
+          NEWS_GUARD_ENABLED: "true"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          ARGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "${{ github.event.inputs.ignore_session }}" = "true" ]; then ARGS="$ARGS --ignore-session"; fi
+          python -m aurum.cloud.deriv_runner $ARGS

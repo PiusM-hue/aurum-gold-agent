@@ -1,0 +1,231 @@
+"""Async Deriv WebSocket v3 Client for Gold (frxXAUUSD) Multipliers — $0 on Demo & Live."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from aurum.alchemist.data import Candle
+
+
+@dataclass(frozen=True)
+class DerivAccount:
+    loginid: str
+    balance: float
+    currency: str
+    is_virtual: bool
+
+
+@dataclass(frozen=True)
+class DerivOpenContract:
+    contract_id: int
+    symbol: str
+    contract_type: str
+    buy_price: float
+    profit: float
+    stop_loss: float | None
+    take_profit: float | None
+
+
+class DerivClient:
+    """Minimal, auditable Deriv WebSocket v3 client."""
+
+    def __init__(self, *, app_id: str = "1089", timeout_s: float = 20.0) -> None:
+        self.app_id = app_id
+        self.timeout_s = timeout_s
+        self.endpoint = f"wss://ws.derivws.com/websockets/v3?app_id={app_id}"
+        self._ws: Any = None
+        self._req_id = 0
+
+    async def __aenter__(self) -> "DerivClient":
+        try:
+            import websockets  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("Install websockets: pip install -r requirements-cloud.txt") from exc
+        self._ws = await websockets.connect(self.endpoint, open_timeout=self.timeout_s, close_timeout=5)
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        if self._ws is not None:
+            await self._ws.close()
+            self._ws = None
+
+    async def _call(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._ws is None:
+            raise RuntimeError("DerivClient must be used inside 'async with DerivClient()'")
+        self._req_id += 1
+        req = dict(payload)
+        req["req_id"] = self._req_id
+        await self._ws.send(json.dumps(req))
+        raw = await self._ws.recv()
+        data = json.loads(raw)
+        if "error" in data:
+            err = data["error"]
+            raise RuntimeError(f"Deriv API error [{err.get('code')}]: {err.get('message')}")
+        return data
+
+    async def authorize(self, token: str, *, allow_live: bool = False) -> DerivAccount:
+        resp = await self._call({"authorize": token})
+        auth = resp["authorize"]
+        acct = DerivAccount(
+            loginid=str(auth["loginid"]),
+            balance=float(auth["balance"]),
+            currency=str(auth.get("currency", "USD")),
+            is_virtual=bool(auth.get("is_virtual", 1)),
+        )
+        if not acct.is_virtual and not allow_live:
+            raise RuntimeError(
+                f"SAFETY LOCK: Token belongs to LIVE account ({acct.loginid}), "
+                "but DERIV_ALLOW_LIVE is false. Set DERIV_ALLOW_LIVE=true explicitly to trade live."
+            )
+        return acct
+
+    async def fetch_candles(
+        self,
+        symbol: str = "frxXAUUSD",
+        granularity: int = 900,
+        count: int = 260,
+    ) -> list[Candle]:
+        resp = await self._call(
+            {
+                "ticks_history": symbol,
+                "adjust_start_time": 1,
+                "count": count,
+                "end": "latest",
+                "granularity": granularity,
+                "style": "candles",
+            }
+        )
+        raw_candles = resp.get("candles") or []
+        candles = [
+            Candle(
+                timestamp=datetime.fromtimestamp(int(c["epoch"]), tz=timezone.utc),
+                open=float(c["open"]),
+                high=float(c["high"]),
+                low=float(c["low"]),
+                close=float(c["close"]),
+                volume=0.0,
+                spread_points=20.0,
+            )
+            for c in raw_candles
+        ]
+        candles.sort(key=lambda c: c.timestamp)
+        return candles
+
+    async def get_open_contracts(self, symbol: str) -> list[DerivOpenContract]:
+        port = await self._call({"portfolio": 1})
+        contracts = port.get("portfolio", {}).get("contracts") or []
+        result: list[DerivOpenContract] = []
+        for item in contracts:
+            if item.get("symbol") != symbol:
+                continue
+            cid = int(item["contract_id"])
+            poc_resp = await self._call({"proposal_open_contract": 1, "contract_id": cid})
+            poc = poc_resp.get("proposal_open_contract", {})
+            lo = poc.get("limit_order") or {}
+            sl_val = lo.get("stop_loss", {}).get("order_amount") if isinstance(lo.get("stop_loss"), dict) else None
+            tp_val = lo.get("take_profit", {}).get("order_amount") if isinstance(lo.get("take_profit"), dict) else None
+            result.append(
+                DerivOpenContract(
+                    contract_id=cid,
+                    symbol=symbol,
+                    contract_type=str(poc.get("contract_type", "")),
+                    buy_price=float(poc.get("buy_price", 0.0)),
+                    profit=float(poc.get("profit", 0.0)),
+                    stop_loss=abs(float(sl_val)) if sl_val is not None else None,
+                    take_profit=abs(float(tp_val)) if tp_val is not None else None,
+                )
+            )
+        return result
+
+    async def get_today_pnl_and_last_loss(self, symbol: str) -> tuple[float, datetime | None]:
+        """Return (today_realized_pnl_usd, last_loss_close_utc) for Shield enforcement."""
+        now = datetime.now(timezone.utc)
+        day_start = int(datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp())
+        resp = await self._call(
+            {
+                "profit_table": 1,
+                "date_from": day_start,
+                "limit": 50,
+                "sort": "DESC",
+            }
+        )
+        txs = resp.get("profit_table", {}).get("transactions") or []
+        today_pnl = 0.0
+        last_loss_utc: datetime | None = None
+        for tx in txs:
+            shortcode = str(tx.get("shortcode", ""))
+            if symbol not in shortcode:
+                continue
+            pnl = float(tx.get("sell_price", 0.0)) - float(tx.get("buy_price", 0.0))
+            today_pnl += pnl
+            if pnl < 0 and last_loss_utc is None and tx.get("sell_time"):
+                last_loss_utc = datetime.fromtimestamp(int(tx["sell_time"]), tz=timezone.utc)
+        return round(today_pnl, 2), last_loss_utc
+
+    async def choose_multiplier(self, symbol: str, desired: int = 100) -> int:
+        resp = await self._call({"contracts_for": symbol, "currency": "USD", "product_type": "basic"})
+        available = resp.get("contracts_for", {}).get("available") or []
+        valid_mults: set[int] = set()
+        for item in available:
+            if item.get("contract_type") in {"MULTUP", "MULTDOWN"}:
+                for m in item.get("multiplier_range") or []:
+                    valid_mults.add(int(m))
+        if not valid_mults:
+            return desired
+        return min(valid_mults, key=lambda m: abs(m - desired))
+
+    async def open_multiplier_trade(
+        self,
+        *,
+        symbol: str,
+        direction: str,
+        stake_usd: float,
+        multiplier: int,
+        stop_loss_usd: float,
+        take_profit_usd: float,
+        currency: str = "USD",
+    ) -> dict[str, Any]:
+        contract_type = "MULTUP" if direction.upper() == "BUY" else "MULTDOWN"
+        stake = round(max(1.0, stake_usd), 2)
+        sl = round(max(0.5, min(stake, stop_loss_usd)), 2)
+        tp = round(max(1.0, take_profit_usd), 2)
+
+        prop_resp = await self._call(
+            {
+                "proposal": 1,
+                "amount": stake,
+                "basis": "stake",
+                "currency": currency,
+                "symbol": symbol,
+                "contract_type": contract_type,
+                "multiplier": multiplier,
+                "limit_order": {
+                    "stop_loss": sl,
+                    "take_profit": tp,
+                },
+            }
+        )
+        prop_id = prop_resp["proposal"]["id"]
+        buy_resp = await self._call({"buy": prop_id, "price": stake})
+        return buy_resp["buy"]
+
+    async def tighten_stop_loss(
+        self,
+        *,
+        contract_id: int,
+        new_stop_loss_usd: float,
+        take_profit_usd: float | None = None,
+    ) -> dict[str, Any]:
+        limit_order: dict[str, Any] = {"stop_loss": round(max(0.01, new_stop_loss_usd), 2)}
+        if take_profit_usd is not None:
+            limit_order["take_profit"] = round(take_profit_usd, 2)
+        return await self._call(
+            {
+                "contract_update": 1,
+                "contract_id": contract_id,
+                "limit_order": limit_order,
+            }
+        )

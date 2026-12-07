@@ -1,0 +1,234 @@
+"""Comprehensive unit & integration tests for Project AURUM."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from aurum.alchemist.auditor import build_audit_report
+from aurum.alchemist.backtester import BacktestConfig, run_backtest
+from aurum.alchemist.data import adx, atr, ema, generate_synthetic_xauusd, rsi
+from aurum.alchemist.strategies import LiquiditySweepStrategy, SessionBreakoutStrategy, TrendPullbackStrategy
+from aurum.aurelius.advisor import AureliusAdvisor
+from aurum.aurelius.news_guard import NewsEvent, NewsGuard
+from aurum.aurelius.server import create_server
+from aurum.cloud.deriv_client import DerivClient
+from aurum.config import AurumConfig
+from aurum.storage import AuditStore
+
+
+def _make_test_config(tmp_dir: str, provider: str = "mock", port: int = 0) -> AurumConfig:
+    return AurumConfig(
+        project_name="AURUM",
+        executor_name="MIDAS",
+        advisor_name="AURELIUS",
+        lab_name="ALCHEMIST",
+        llm_provider=provider,
+        llm_model="mock-v1",
+        gemini_api_key="",
+        anthropic_api_key="",
+        openai_api_key="",
+        aurelius_host="127.0.0.1",
+        aurelius_port=port,
+        aurelius_shared_secret="test-secret-123",
+        aurelius_cache_minutes=15,
+        news_guard_enabled=True,
+        news_blackout_before_min=15,
+        news_blackout_after_min=15,
+        news_calendar_url="",
+        symbol="XAUUSD",
+        risk_per_trade_pct=1.0,
+        daily_max_drawdown_pct=2.5,
+        max_spread_pips=3.5,
+        cooldown_after_loss_min=20,
+        auto_breakeven_r=0.8,
+        breakeven_lock_pips=1.0,
+        db_path=Path(tmp_dir) / "audit.sqlite3",
+        telegram_bot_token="",
+        telegram_chat_id="",
+        discord_webhook_url="",
+    )
+
+
+class TestAlchemistEngine(unittest.TestCase):
+    def test_indicators_and_synthetic_data(self) -> None:
+        candles = generate_synthetic_xauusd(bars=400, seed=7)
+        self.assertEqual(len(candles), 400)
+        closes = [c.close for c in candles]
+        self.assertEqual(len(ema(closes, 20)), 400)
+        self.assertEqual(len(atr(candles, 14)), 400)
+        self.assertEqual(len(rsi(closes, 14)), 400)
+        self.assertEqual(len(adx(candles, 14)), 400)
+        self.assertTrue(all(c.high >= max(c.open, c.close) for c in candles))
+        self.assertTrue(all(c.low <= min(c.open, c.close) for c in candles))
+
+    def test_backtester_runs_all_strategies_with_shield(self) -> None:
+        candles = generate_synthetic_xauusd(bars=2500, seed=42)
+        cfg = BacktestConfig(initial_balance=1000.0, daily_max_drawdown_pct=2.5)
+        for strat in (TrendPullbackStrategy(), LiquiditySweepStrategy(), SessionBreakoutStrategy()):
+            res = run_backtest(candles, strat, cfg)
+            self.assertIn("win_rate_pct", res.metrics)
+            self.assertGreaterEqual(res.metrics["max_drawdown_pct"], 0.0)
+            for t in res.trades:
+                # Hard SL & TP must always be present and valid
+                if t.direction == "BUY":
+                    self.assertLess(t.stop_loss, t.entry_price)
+                    self.assertGreater(t.take_profit, t.entry_price)
+                else:
+                    self.assertGreater(t.stop_loss, t.entry_price)
+                    self.assertLess(t.take_profit, t.entry_price)
+
+
+class TestAureliusAdvisor(unittest.TestCase):
+    def test_news_guard_blackout_overrides_llm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _make_test_config(tmp, provider="mock")
+            now = datetime(2026, 6, 10, 12, 20, tzinfo=timezone.utc)
+            ng = NewsGuard(enabled=True, before_minutes=15, after_minutes=15)
+            ng.set_events(
+                [
+                    NewsEvent(
+                        title="Core CPI m/m",
+                        country="USD",
+                        impact="High",
+                        event_time_utc=datetime(2026, 6, 10, 12, 30, tzinfo=timezone.utc),
+                    )
+                ]
+            )
+            advisor = AureliusAdvisor(cfg, news_guard=ng)
+            verdict = advisor.advise(
+                {"symbol": "XAUUSD", "h4_trend": "BULL", "h1_trend": "BULL", "adx_m15": 30.0},
+                now_utc=now,
+            )
+            self.assertTrue(verdict.news_blocked)
+            self.assertTrue(verdict.block_new_trades)
+            self.assertEqual(verdict.regime, "EVENT_RISK_BLOCK")
+            self.assertEqual(verdict.allowed_direction, "PAUSE")
+            self.assertEqual(verdict.risk_multiplier, 0.0)
+
+    def test_mock_bull_trend_and_caching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _make_test_config(tmp, provider="mock")
+            ng = NewsGuard(enabled=False)
+            advisor = AureliusAdvisor(cfg, news_guard=ng)
+            t0 = datetime(2026, 6, 10, 9, 0, tzinfo=timezone.utc)
+            snap = {"symbol": "XAUUSD", "h4_trend": "BULL", "h1_trend": "BULL", "adx_m15": 28.5, "spread_pips": 1.8}
+
+            v1 = advisor.advise(snap, now_utc=t0)
+            self.assertFalse(v1.cached)
+            self.assertEqual(v1.regime, "TRENDING_UP")
+            self.assertEqual(v1.allowed_direction, "LONG_ONLY")
+            self.assertEqual(v1.risk_multiplier, 1.0)
+
+            # 5 minutes later should hit cache
+            v2 = advisor.advise(snap, now_utc=t0 + timedelta(minutes=5))
+            self.assertTrue(v2.cached)
+            self.assertEqual(v2.decision_id, v1.decision_id)
+
+    def test_transient_error_uses_recent_cached_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _make_test_config(tmp, provider="mock")
+            advisor = AureliusAdvisor(cfg, news_guard=NewsGuard(enabled=False))
+            t0 = datetime(2026, 6, 10, 9, 0, tzinfo=timezone.utc)
+            snap = {"symbol": "XAUUSD", "h4_trend": "BULL", "h1_trend": "BULL", "adx_m15": 28.5, "spread_pips": 1.8}
+            v1 = advisor.advise(snap, now_utc=t0)
+            self.assertEqual(v1.allowed_direction, "LONG_ONLY")
+
+            # Switch provider to invalid to simulate transient API failure 16 min later
+            advisor.cfg = _make_test_config(tmp, provider="gemini")
+            v2 = advisor.advise(snap, force_refresh=True, now_utc=t0 + timedelta(minutes=16))
+            self.assertTrue(v2.cached)
+            self.assertEqual(v2.allowed_direction, "LONG_ONLY")
+            self.assertIn("cached fallback", v2.reason)
+
+    def test_deriv_live_safety_lock_blocks_live_unless_explicit(self) -> None:
+        import asyncio
+
+        class _FakeDeriv(DerivClient):
+            async def _call(self, payload):  # type: ignore[override]
+                return {"authorize": {"loginid": "CR123456", "balance": 500.0, "currency": "USD", "is_virtual": 0}}
+
+        client = _FakeDeriv()
+        with self.assertRaises(RuntimeError) as ctx:
+            asyncio.run(client.authorize("fake-live-token", allow_live=False))
+        self.assertIn("SAFETY LOCK", str(ctx.exception))
+
+        acct = asyncio.run(client.authorize("fake-live-token", allow_live=True))
+        self.assertFalse(acct.is_virtual)
+        self.assertEqual(acct.loginid, "CR123456")
+
+    def test_http_server_and_auditor_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _make_test_config(tmp, provider="mock", port=0)
+            store = AuditStore(cfg.db_path)
+            advisor = AureliusAdvisor(cfg, store=store, news_guard=NewsGuard(enabled=False))
+            server = create_server(cfg, advisor=advisor)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                # 1. Health check
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+                    health = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(health["status"], "ok")
+                    self.assertEqual(health["advisor"], "AURELIUS")
+
+                # 2. Advise endpoint (simulating MT5 WebRequest)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/advise",
+                    data=json.dumps(
+                        {"symbol": "XAUUSD", "h4_trend": "BEAR", "h1_trend": "BEAR", "adx_m15": 26.0, "spread_pips": 2.0}
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Aurum-Secret": "test-secret-123"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    verdict = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(verdict["allowed_direction"], "SHORT_ONLY")
+                    self.assertFalse(verdict["block_new_trades"])
+
+                # 3. Log a closed trade and run Auditor
+                trade_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/log_trade",
+                    data=json.dumps(
+                        {
+                            "ticket": "90001",
+                            "symbol": "XAUUSD",
+                            "strategy": "trend_pullback",
+                            "direction": "SELL",
+                            "open_time_utc": datetime.now(timezone.utc).isoformat(),
+                            "close_time_utc": datetime.now(timezone.utc).isoformat(),
+                            "entry_price": 2660.0,
+                            "stop_loss": 2665.0,
+                            "take_profit": 2651.0,
+                            "exit_price": 2651.0,
+                            "lots": 0.02,
+                            "pnl_usd": 18.0,
+                            "r_multiple": 1.8,
+                            "exit_reason": "TP",
+                            "advisor_decision_id": verdict["decision_id"],
+                            "ai_aligned": True,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Aurum-Secret": "test-secret-123"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(trade_req, timeout=5) as resp:
+                    logged = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(logged["status"], "logged")
+
+                report = build_audit_report(store, days=7)
+                self.assertEqual(report["overall"]["trades"], 1)
+                self.assertEqual(report["ab_comparison"]["ai_aligned"]["win_rate_pct"], 100.0)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

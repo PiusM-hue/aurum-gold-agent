@@ -1,0 +1,2 @@
+# Lightweight cloud runner dependencies (Linux GitHub Actions — $0 forever)
+websockets>=12.0
