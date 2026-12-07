@@ -1,21 +1,36 @@
-"""Async Deriv WebSocket v3 Client for Gold (frxXAUUSD) Multipliers — $0 on Demo & Live."""
+"""Async Deriv 2026 Options API Client (PAT + Scoped OTP WebSocket) for Gold (frxXAUUSD).
+
+Works 100% free ($0/month) on BOTH Demo and Live accounts:
+1. GET  https://api.derivws.com/trading/v1/options/accounts        (Authorization: Bearer <PAT>)
+2. POST https://api.derivws.com/trading/v1/options/accounts/{id}/otp -> pre-authenticated WS URL
+3. Connects directly to wss://api.derivws.com/trading/v1/options/ws/{demo|real}?otp=...
+"""
 
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 from aurum.alchemist.data import Candle
 
+DERIV_API_BASE = "https://api.derivws.com/trading/v1/options"
+DERIV_PUBLIC_WS = "wss://api.derivws.com/trading/v1/options/ws/public"
+
 
 @dataclass(frozen=True)
 class DerivAccount:
-    loginid: str
+    account_id: str
     balance: float
     currency: str
-    is_virtual: bool
+    account_type: str  # "demo" | "real"
+
+    @property
+    def is_virtual(self) -> bool:
+        return self.account_type.lower() == "demo"
 
 
 @dataclass(frozen=True)
@@ -29,22 +44,123 @@ class DerivOpenContract:
     take_profit: float | None
 
 
-class DerivClient:
-    """Minimal, auditable Deriv WebSocket v3 client."""
+def _rest_request(
+    method: str,
+    url: str,
+    *,
+    token: str,
+    app_id: str,
+    timeout: int = 15,
+) -> dict[str, Any]:
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "Project-AURUM/0.1",
+    }
+    if app_id:
+        headers["Deriv-App-ID"] = str(app_id)
+    data = b"{}" if method.upper() == "POST" else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Deriv REST HTTP {err.code} on {url}: {body[:400]}") from err
 
-    def __init__(self, *, app_id: str = "1089", timeout_s: float = 20.0) -> None:
+
+def select_deriv_account(raw_accounts: list[dict[str, Any]], *, allow_live: bool = False) -> DerivAccount:
+    """Strictly select Demo account unless DERIV_ALLOW_LIVE=true explicitly requests Real."""
+    active = [a for a in raw_accounts if str(a.get("status", "active")).lower() == "active"]
+    candidates = active or raw_accounts
+
+    target_type = "real" if allow_live else "demo"
+    for item in candidates:
+        acct_type = str(item.get("account_type", "")).lower()
+        if acct_type == target_type:
+            return DerivAccount(
+                account_id=str(item["account_id"]),
+                balance=float(item.get("balance", 0.0)),
+                currency=str(item.get("currency", "USD")),
+                account_type=acct_type,
+            )
+
+    if not allow_live:
+        raise RuntimeError(
+            "SAFETY LOCK: No active 'demo' Options account found on Deriv. "
+            "Refusing to fall back to a 'real' account while DERIV_ALLOW_LIVE=false."
+        )
+    raise RuntimeError(
+        "DERIV_ALLOW_LIVE=true, but no active 'real' Options account was found on Deriv."
+    )
+
+
+class DerivClient:
+    """Minimal, auditable Deriv 2026 Options API client (REST OTP + Scoped WebSocket)."""
+
+    def __init__(
+        self,
+        *,
+        token: str = "",
+        app_id: str = "1089",
+        allow_live: bool = False,
+        ws_url: str | None = None,
+        timeout_s: float = 20.0,
+    ) -> None:
+        self.token = token
         self.app_id = app_id
+        self.allow_live = allow_live
+        self._explicit_ws_url = ws_url
         self.timeout_s = timeout_s
-        self.endpoint = f"wss://ws.derivws.com/websockets/v3?app_id={app_id}"
+        self.account: DerivAccount | None = None
         self._ws: Any = None
         self._req_id = 0
+
+    def _provision_authenticated_ws(self) -> tuple[DerivAccount, str]:
+        if not self.token:
+            raise RuntimeError("DERIV_API_TOKEN is required for authenticated Deriv sessions.")
+        acct_resp = _rest_request(
+            "GET",
+            f"{DERIV_API_BASE}/accounts",
+            token=self.token,
+            app_id=self.app_id,
+        )
+        raw_accounts = acct_resp.get("data") or []
+        account = select_deriv_account(raw_accounts, allow_live=self.allow_live)
+
+        otp_resp = _rest_request(
+            "POST",
+            f"{DERIV_API_BASE}/accounts/{account.account_id}/otp",
+            token=self.token,
+            app_id=self.app_id,
+        )
+        otp_data = otp_resp.get("data") or {}
+        ws_url = str(otp_data.get("url", "")).strip()
+        if not ws_url:
+            otp_code = str(otp_data.get("otp", "")).strip()
+            if not otp_code:
+                raise RuntimeError(f"Deriv OTP response missing 'url' and 'otp': {otp_resp}")
+            ws_url = f"wss://api.derivws.com/trading/v1/options/ws/{account.account_type}?otp={otp_code}"
+
+        if not self.allow_live and "/ws/real" in ws_url:
+            raise RuntimeError("SAFETY LOCK: Refusing to connect to /ws/real while DERIV_ALLOW_LIVE=false.")
+        return account, ws_url
 
     async def __aenter__(self) -> "DerivClient":
         try:
             import websockets  # type: ignore
         except ImportError as exc:
             raise RuntimeError("Install websockets: pip install -r requirements-cloud.txt") from exc
-        self._ws = await websockets.connect(self.endpoint, open_timeout=self.timeout_s, close_timeout=5)
+
+        if self._explicit_ws_url:
+            target_url = self._explicit_ws_url
+        elif self.token:
+            self.account, target_url = self._provision_authenticated_ws()
+        else:
+            target_url = DERIV_PUBLIC_WS
+
+        self._ws = await websockets.connect(target_url, open_timeout=self.timeout_s, close_timeout=5)
         return self
 
     async def __aexit__(self, *args: Any) -> None:
@@ -66,21 +182,17 @@ class DerivClient:
             raise RuntimeError(f"Deriv API error [{err.get('code')}]: {err.get('message')}")
         return data
 
-    async def authorize(self, token: str, *, allow_live: bool = False) -> DerivAccount:
-        resp = await self._call({"authorize": token})
-        auth = resp["authorize"]
-        acct = DerivAccount(
-            loginid=str(auth["loginid"]),
-            balance=float(auth["balance"]),
-            currency=str(auth.get("currency", "USD")),
-            is_virtual=bool(auth.get("is_virtual", 1)),
-        )
-        if not acct.is_virtual and not allow_live:
-            raise RuntimeError(
-                f"SAFETY LOCK: Token belongs to LIVE account ({acct.loginid}), "
-                "but DERIV_ALLOW_LIVE is false. Set DERIV_ALLOW_LIVE=true explicitly to trade live."
+    async def refresh_balance(self) -> float:
+        resp = await self._call({"balance": 1})
+        bal = float(resp["balance"]["balance"])
+        if self.account is not None:
+            self.account = DerivAccount(
+                account_id=self.account.account_id,
+                balance=bal,
+                currency=str(resp["balance"].get("currency", self.account.currency)),
+                account_type=self.account.account_type,
             )
-        return acct
+        return bal
 
     async def fetch_candles(
         self,
@@ -119,7 +231,8 @@ class DerivClient:
         contracts = port.get("portfolio", {}).get("contracts") or []
         result: list[DerivOpenContract] = []
         for item in contracts:
-            if item.get("symbol") != symbol:
+            item_sym = item.get("underlying_symbol") or item.get("symbol")
+            if item_sym != symbol:
                 continue
             cid = int(item["contract_id"])
             poc_resp = await self._call({"proposal_open_contract": 1, "contract_id": cid})
@@ -166,7 +279,7 @@ class DerivClient:
         return round(today_pnl, 2), last_loss_utc
 
     async def choose_multiplier(self, symbol: str, desired: int = 100) -> int:
-        resp = await self._call({"contracts_for": symbol, "currency": "USD", "product_type": "basic"})
+        resp = await self._call({"contracts_for": symbol})
         available = resp.get("contracts_for", {}).get("available") or []
         valid_mults: set[int] = set()
         for item in available:
@@ -199,7 +312,7 @@ class DerivClient:
                 "amount": stake,
                 "basis": "stake",
                 "currency": currency,
-                "symbol": symbol,
+                "underlying_symbol": symbol,
                 "contract_type": contract_type,
                 "multiplier": multiplier,
                 "limit_order": {

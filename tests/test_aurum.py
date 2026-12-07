@@ -17,7 +17,7 @@ from aurum.alchemist.strategies import LiquiditySweepStrategy, SessionBreakoutSt
 from aurum.aurelius.advisor import AureliusAdvisor
 from aurum.aurelius.news_guard import NewsEvent, NewsGuard
 from aurum.aurelius.server import create_server
-from aurum.cloud.deriv_client import DerivClient
+from aurum.cloud.deriv_client import select_deriv_account
 from aurum.config import AurumConfig
 from aurum.storage import AuditStore
 
@@ -147,20 +147,22 @@ class TestAureliusAdvisor(unittest.TestCase):
             self.assertIn("cached fallback", v2.reason)
 
     def test_deriv_live_safety_lock_blocks_live_unless_explicit(self) -> None:
-        import asyncio
-
-        class _FakeDeriv(DerivClient):
-            async def _call(self, payload):  # type: ignore[override]
-                return {"authorize": {"loginid": "CR123456", "balance": 500.0, "currency": "USD", "is_virtual": 0}}
-
-        client = _FakeDeriv()
+        only_real = [{"account_id": "DOT900099", "balance": 500.0, "currency": "USD", "status": "active", "account_type": "real"}]
         with self.assertRaises(RuntimeError) as ctx:
-            asyncio.run(client.authorize("fake-live-token", allow_live=False))
+            select_deriv_account(only_real, allow_live=False)
         self.assertIn("SAFETY LOCK", str(ctx.exception))
 
-        acct = asyncio.run(client.authorize("fake-live-token", allow_live=True))
-        self.assertFalse(acct.is_virtual)
-        self.assertEqual(acct.loginid, "CR123456")
+        both = [
+            {"account_id": "DOT900010", "balance": 10000.0, "currency": "USD", "status": "active", "account_type": "demo"},
+            {"account_id": "DOT900099", "balance": 500.0, "currency": "USD", "status": "active", "account_type": "real"},
+        ]
+        demo_acct = select_deriv_account(both, allow_live=False)
+        self.assertTrue(demo_acct.is_virtual)
+        self.assertEqual(demo_acct.account_id, "DOT900010")
+
+        live_acct = select_deriv_account(both, allow_live=True)
+        self.assertFalse(live_acct.is_virtual)
+        self.assertEqual(live_acct.account_id, "DOT900099")
 
     def test_http_server_and_auditor_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

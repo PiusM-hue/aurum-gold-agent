@@ -45,11 +45,17 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
         print(f"[{cfg.project_name} CLOUD] Outside active London/NY Gold session ({now.strftime('%H:%M UTC')}).")
         return summary
 
-    async with DerivClient(app_id=cfg.deriv_app_id) as client:
-        acct = await client.authorize(cfg.deriv_api_token, allow_live=cfg.deriv_allow_live)
+    async with DerivClient(
+        token=cfg.deriv_api_token,
+        app_id=cfg.deriv_app_id,
+        allow_live=cfg.deriv_allow_live,
+    ) as client:
+        assert client.account is not None
+        await client.refresh_balance()
+        acct = client.account
         mode_tag = "DEMO" if acct.is_virtual else "LIVE"
         print(
-            f"[{cfg.project_name} CLOUD] Connected Deriv {mode_tag} ({acct.loginid}) | "
+            f"[{cfg.project_name} CLOUD] Connected Deriv {mode_tag} ({acct.account_id}) | "
             f"Balance: ${acct.balance:.2f} {acct.currency}"
         )
 
