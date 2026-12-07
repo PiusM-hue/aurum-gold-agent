@@ -226,13 +226,13 @@ class DerivClient:
         candles.sort(key=lambda c: c.timestamp)
         return candles
 
-    async def get_open_contracts(self, symbol: str) -> list[DerivOpenContract]:
+    async def get_open_contracts(self, symbol: str | None = None) -> list[DerivOpenContract]:
         port = await self._call({"portfolio": 1})
         contracts = port.get("portfolio", {}).get("contracts") or []
         result: list[DerivOpenContract] = []
         for item in contracts:
-            item_sym = item.get("underlying_symbol") or item.get("symbol")
-            if item_sym != symbol:
+            item_sym = str(item.get("underlying_symbol") or item.get("symbol") or "")
+            if symbol and item_sym != symbol:
                 continue
             cid = int(item["contract_id"])
             poc_resp = await self._call({"proposal_open_contract": 1, "contract_id": cid})
@@ -243,7 +243,7 @@ class DerivClient:
             result.append(
                 DerivOpenContract(
                     contract_id=cid,
-                    symbol=symbol,
+                    symbol=item_sym,
                     contract_type=str(poc.get("contract_type", "")),
                     buy_price=float(poc.get("buy_price", 0.0)),
                     profit=float(poc.get("profit", 0.0)),
@@ -253,8 +253,8 @@ class DerivClient:
             )
         return result
 
-    async def get_today_pnl_and_last_loss(self, symbol: str) -> tuple[float, datetime | None]:
-        """Return (today_realized_pnl_usd, last_loss_close_utc) for Shield enforcement."""
+    async def get_today_pnl_and_last_loss(self, symbol: str | None = None) -> tuple[float, datetime | None]:
+        """Return (today_realized_pnl_usd, last_loss_close_utc) across a symbol or full account."""
         now = datetime.now(timezone.utc)
         day_start = int(datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp())
         resp = await self._call(
@@ -270,7 +270,7 @@ class DerivClient:
         last_loss_utc: datetime | None = None
         for tx in txs:
             shortcode = str(tx.get("shortcode", ""))
-            if symbol not in shortcode:
+            if symbol and symbol not in shortcode:
                 continue
             pnl = float(tx.get("sell_price", 0.0)) - float(tx.get("buy_price", 0.0))
             today_pnl += pnl

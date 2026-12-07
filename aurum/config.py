@@ -90,6 +90,18 @@ class AurumConfig:
     deriv_api_token: str = ""
     deriv_app_id: str = "1089"
     deriv_symbol: str = "frxXAUUSD"
+    deriv_watchlist: tuple[str, ...] = (
+        "frxXAUUSD",
+        "frxXAGUSD",
+        "cryBTCUSD",
+        "cryETHUSD",
+        "frxEURUSD",
+        "frxGBPUSD",
+        "frxUSDJPY",
+        "1HZ75V",
+        "1HZ100V",
+    )
+    deriv_max_open_positions: int = 2
     deriv_multiplier: int = 100
     deriv_allow_live: bool = False
 
@@ -131,6 +143,15 @@ class AurumConfig:
             deriv_api_token=os.environ.get("DERIV_API_TOKEN", "").strip(),
             deriv_app_id=os.environ.get("DERIV_APP_ID", "1089").strip(),
             deriv_symbol=os.environ.get("DERIV_SYMBOL", "frxXAUUSD").strip(),
+            deriv_watchlist=tuple(
+                s.strip()
+                for s in os.environ.get(
+                    "DERIV_WATCHLIST",
+                    "frxXAUUSD,frxXAGUSD,cryBTCUSD,cryETHUSD,frxEURUSD,frxGBPUSD,frxUSDJPY,1HZ75V,1HZ100V",
+                ).split(",")
+                if s.strip()
+            ),
+            deriv_max_open_positions=_env_int("DERIV_MAX_OPEN_POSITIONS", 2),
             deriv_multiplier=_env_int("DERIV_MULTIPLIER", 100),
             deriv_allow_live=_env_bool("DERIV_ALLOW_LIVE", False),
         )

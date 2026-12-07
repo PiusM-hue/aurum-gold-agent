@@ -1,12 +1,17 @@
-"""Stateless 15-minute Cloud Autonomous Runner for GitHub Actions + Deriv + AURELIUS.
+"""Stateless Multi-Asset Cloud Autonomous Runner for GitHub Actions + Deriv + AURELIUS.
 
-Runs every 15 minutes on GitHub Actions ($0/month forever on Demo & Live!):
-1. Authorizes Deriv (enforces DERIV_ALLOW_LIVE safety lock)
-2. Enforces Gold Session Window, Daily Max Drawdown Shield, and Post-Loss Cooldown
-3. Protects any open contract with Auto-Breakeven SL tightening at >= 0.8R profit
-4. Evaluates multi-timeframe Gold structure via AURELIUS (NewsGuard + Gemini)
-5. Runs our proven TrendPullbackStrategy on latest closed M15 candle
-6. Executes MULTUP / MULTDOWN with guaranteed max-loss stake + 1.8R TP & notifies phone
+Scans Watchlist B (9 confirmed Deriv Multiplier derivatives — $0/month on Demo & Live!):
+- Metals (Mon-Fri 07-19 UTC)    : frxXAUUSD (Gold), frxXAGUSD (Silver)
+- Forex (Mon-Fri 07-19 UTC)     : frxEURUSD, frxGBPUSD, frxUSDJPY
+- Crypto (24/7 incl. weekends)  : cryBTCUSD (BTC), cryETHUSD (ETH)
+- Synthetics (24/7)             : 1HZ75V (Vol 75 1s), 1HZ100V (Vol 100 1s)
+
+Smart cost & quality architecture:
+1. Protects all open positions with Auto-Breakeven SL tightening (>= 0.8R profit)
+2. Enforces global Daily Max Drawdown Shield (2.5%), Post-Loss Cooldown, and Max 2 open positions
+3. Deterministically pre-screens M15 candles across all active symbols ($0 LLM cost)
+4. Calls AURELIUS (Gemini + NewsGuard) ONLY when an instrument prints a genuine A+ setup
+5. Executes guaranteed-risk MULTUP/MULTDOWN with 1.8R TP and sends instant Telegram alert!
 """
 
 from __future__ import annotations
@@ -22,6 +27,31 @@ from aurum.alchemist.strategies import TrendPullbackStrategy
 from aurum.aurelius.advisor import AureliusAdvisor
 from aurum.cloud.deriv_client import DerivClient
 from aurum.config import AurumConfig
+
+SYMBOL_META: dict[str, tuple[str, bool, bool]] = {
+    # symbol: (friendly_name, is_24_7, is_usd_news_sensitive)
+    "frxXAUUSD": ("Gold/USD", False, True),
+    "frxXAGUSD": ("Silver/USD", False, True),
+    "cryBTCUSD": ("BTC/USD", True, True),
+    "cryETHUSD": ("ETH/USD", True, True),
+    "frxEURUSD": ("EUR/USD", False, True),
+    "frxGBPUSD": ("GBP/USD", False, True),
+    "frxUSDJPY": ("USD/JPY", False, True),
+    "1HZ75V": ("Volatility 75 (1s)", True, False),
+    "1HZ100V": ("Volatility 100 (1s)", True, False),
+}
+
+
+def _is_symbol_active_now(symbol: str, now_utc: datetime, ignore_session: bool) -> bool:
+    if ignore_session:
+        return True
+    _, is_24_7, _ = SYMBOL_META.get(symbol, (symbol, False, True))
+    if is_24_7:
+        return True
+    # Real-world Forex & Metals: Mon-Fri active London + NY sessions (07:00 - 19:00 UTC)
+    if now_utc.weekday() >= 5:
+        return False
+    return 7 <= now_utc.hour <= 19
 
 
 def _trend_label(fast: float, slow: float) -> str:
@@ -39,11 +69,11 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
     if not cfg.deriv_api_token:
         raise RuntimeError("DERIV_API_TOKEN is missing. Add it to .env or GitHub Repository Secrets.")
 
-    # Active London + NY Gold liquidity window (07:00 - 19:00 UTC)
-    if not ignore_session and not (7 <= now.hour <= 19):
-        summary = {"status": "SKIPPED_OUTSIDE_SESSION", "utc_hour": now.hour}
-        print(f"[{cfg.project_name} CLOUD] Outside active London/NY Gold session ({now.strftime('%H:%M UTC')}).")
-        return summary
+    watchlist = list(cfg.deriv_watchlist)
+    active_symbols = [s for s in watchlist if _is_symbol_active_now(s, now, ignore_session)]
+    if not active_symbols:
+        print(f"[{cfg.project_name} CLOUD] No watchlist symbols active at {now.strftime('%a %H:%M UTC')}.")
+        return {"status": "NO_ACTIVE_SYMBOLS"}
 
     async with DerivClient(
         token=cfg.deriv_api_token,
@@ -56,35 +86,46 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
         mode_tag = "DEMO" if acct.is_virtual else "LIVE"
         print(
             f"[{cfg.project_name} CLOUD] Connected Deriv {mode_tag} ({acct.account_id}) | "
-            f"Balance: ${acct.balance:.2f} {acct.currency}"
+            f"Balance: ${acct.balance:.2f} {acct.currency} | Scanning {len(active_symbols)}/{len(watchlist)} markets"
         )
 
-        # 1. Manage existing open position (Max 1 open trade + Auto-Breakeven protection)
-        open_contracts = await client.get_open_contracts(cfg.deriv_symbol)
-        if open_contracts:
-            c = open_contracts[0]
+        # 1. Manage ALL existing open positions (Auto-Breakeven SL protection across portfolio)
+        open_contracts = await client.get_open_contracts(symbol=None)
+        open_symbols: set[str] = set()
+        for c in open_contracts:
+            open_symbols.add(c.symbol)
+            name = SYMBOL_META.get(c.symbol, (c.symbol, True, False))[0]
             risk_ref = c.stop_loss or c.buy_price
             print(
-                f"[MIDAS SHIELD] Open {c.contract_type} #{c.contract_id} | "
+                f"  [OPEN] #{c.contract_id} {name} ({c.symbol}) {c.contract_type} | "
                 f"Stake=${c.buy_price:.2f} | PnL=${c.profit:+.2f} | SL=${risk_ref:.2f}"
             )
-            if risk_ref > 0.10 and c.profit >= risk_ref * cfg.auto_breakeven_r and (c.stop_loss is None or c.stop_loss > 0.50):
+            if risk_ref > 0.50 and c.profit >= risk_ref * cfg.auto_breakeven_r and (c.stop_loss is None or c.stop_loss > 0.50):
                 if not dry_run:
                     await client.tighten_stop_loss(
                         contract_id=c.contract_id,
                         new_stop_loss_usd=0.50,
                         take_profit_usd=c.take_profit,
                     )
-                msg = f"[{cfg.project_name}] Tightened SL on #{c.contract_id} to minimal risk ($0.50) at PnL=${c.profit:+.2f}"
-                print(msg)
+                msg = (
+                    f"[{cfg.project_name} {mode_tag}] BREAKEVEN LOCK on {name} (#{c.contract_id})\n"
+                    f"Tightened SL to $0.50 at unrealized PnL ${c.profit:+.2f}"
+                )
+                print(" ", msg.replace("\n", " | "))
                 send_notifications(cfg, msg)
-            return {"status": "HOLDING_OPEN_POSITION", "contract_id": c.contract_id, "profit": c.profit}
 
-        # 2. Daily Max Drawdown Kill-Switch & Post-Loss Cooldown
-        today_pnl, last_loss_utc = await client.get_today_pnl_and_last_loss(cfg.deriv_symbol)
+        if len(open_contracts) >= cfg.deriv_max_open_positions:
+            print(
+                f"[MIDAS SHIELD] Portfolio cap reached ({len(open_contracts)}/{cfg.deriv_max_open_positions} open). "
+                "Holding current trades."
+            )
+            return {"status": "PORTFOLIO_CAP_REACHED", "open_positions": len(open_contracts)}
+
+        # 2. Global Daily Max Drawdown Kill-Switch & Post-Loss Cooldown
+        today_pnl, last_loss_utc = await client.get_today_pnl_and_last_loss(symbol=None)
         max_loss_usd = acct.balance * (cfg.daily_max_drawdown_pct / 100.0)
         if today_pnl <= -max_loss_usd and max_loss_usd > 0:
-            print(f"[MIDAS SHIELD] Daily DD kill-switch active (today PnL=${today_pnl:.2f} <= -${max_loss_usd:.2f}).")
+            print(f"[MIDAS SHIELD] Global daily DD kill-switch active (today PnL=${today_pnl:.2f} <= -${max_loss_usd:.2f}).")
             return {"status": "DAILY_DD_HALTED", "today_pnl": today_pnl}
 
         if last_loss_utc is not None and (now - last_loss_utc) < timedelta(minutes=cfg.cooldown_after_loss_min):
@@ -92,110 +133,141 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
             print(f"[MIDAS SHIELD] Post-loss cooldown active ({mins_left}m remaining).")
             return {"status": "COOLDOWN_ACTIVE", "minutes_left": mins_left}
 
-        # 3. Fetch live multi-timeframe Gold candles from Deriv
-        m15_all = await client.fetch_candles(cfg.deriv_symbol, granularity=900, count=260)
-        h1_all = await client.fetch_candles(cfg.deriv_symbol, granularity=3600, count=120)
-        h4_all = await client.fetch_candles(cfg.deriv_symbol, granularity=14400, count=220)
+        # 3. Deterministic Fast Pre-Screen Across All Active Markets ($0 LLM cost!)
+        candidates: list[tuple[float, str, Any, list[Any]]] = []
+        for sym in active_symbols:
+            if sym in open_symbols:
+                print(f"  [SCAN] {sym:<10} | SKIP (already open)")
+                continue
+            try:
+                m15_all = await client.fetch_candles(sym, granularity=900, count=250)
+            except Exception as exc:
+                print(f"  [SCAN] {sym:<10} | DATA ERR ({str(exc)[:60]})")
+                continue
 
-        # Drop the currently forming bar (use strictly closed bars -> zero repainting!)
-        m15 = m15_all[:-1]
-        h1 = h1_all[:-1]
-        h4 = h4_all[:-1]
+            if len(m15_all) < 220:
+                print(f"  [SCAN] {sym:<10} | SKIP (insufficient bars: {len(m15_all)})")
+                continue
 
-        h1_closes = [c.close for c in h1]
-        h4_closes = [c.close for c in h4]
-        m15_closes = [c.close for c in m15]
+            m15 = m15_all[:-1]  # strictly closed candles
+            strat = TrendPullbackStrategy(rr_ratio=1.8, enforce_session=False)
+            signals = strat.generate_signals(m15)
+            # Check latest closed bar (and previous bar for 30m/hourly cycles)
+            sig = signals.get(len(m15) - 1) or signals.get(len(m15) - 2)
+            cur_adx = adx(m15, 14)[-1]
+            cur_rsi = rsi([c.close for c in m15], 14)[-1]
 
-        h1_trend = _trend_label(ema(h1_closes, 20)[-1], ema(h1_closes, 50)[-1])
-        h4_trend = _trend_label(ema(h4_closes, 50)[-1], ema(h4_closes, 200)[-1])
-        cur_atr = atr(m15, 14)[-1]
-        cur_adx = adx(m15, 14)[-1]
-        cur_rsi = rsi(m15_closes, 14)[-1]
-        last_close = m15[-1].close
+            if sig is None:
+                print(
+                    f"  [SCAN] {sym:<10} | Close={m15[-1].close:<10} | ADX={cur_adx:4.1f} | "
+                    f"RSI={cur_rsi:4.1f} | no A+ setup"
+                )
+            else:
+                print(
+                    f"  [SCAN] {sym:<10} | Close={m15[-1].close:<10} | ADX={cur_adx:4.1f} | "
+                    f"RSI={cur_rsi:4.1f} | >>> A+ {sig.direction} CANDIDATE (score={sig.confluence_score:.2f})"
+                )
+                candidates.append((sig.confluence_score, sym, sig, m15))
 
-        # 4. Ask AURELIUS (NewsGuard + Gemini) for live Regime Verdict
-        snapshot = {
-            "symbol": cfg.deriv_symbol,
-            "timeframe": "M15",
-            "price": round(last_close, 2),
-            "spread_pips": 2.0,
-            "h4_trend": h4_trend,
-            "h1_trend": h1_trend,
-            "atr_m15": round(cur_atr, 2),
-            "adx_m15": round(cur_adx, 2),
-            "rsi_m15": round(cur_rsi, 2),
-            "open_positions": 0,
-            "daily_pnl_pct": round((today_pnl / acct.balance) * 100.0, 2) if acct.balance > 0 else 0.0,
-        }
+        if not candidates:
+            print(f"[MIDAS] Scanned {len(active_symbols)} markets cleanly — 0 A+ setups right now (0 Gemini calls used).")
+            return {"status": "NO_SETUPS", "scanned": len(active_symbols)}
+
+        # Rank candidates by highest confluence score and evaluate with AURELIUS (Gemini)
+        candidates.sort(key=lambda item: item[0], reverse=True)
         advisor = AureliusAdvisor(cfg)
-        verdict = advisor.advise(snapshot, force_refresh=True, now_utc=now)
-        print(
-            f"[AURELIUS #{verdict.decision_id}] {verdict.regime} | {verdict.allowed_direction} | "
-            f"Risk x{verdict.risk_multiplier:.2f} | {verdict.reason}"
-        )
+        opened: list[dict[str, Any]] = []
+        slots_left = cfg.deriv_max_open_positions - len(open_contracts)
 
-        if verdict.block_new_trades or verdict.allowed_direction == "PAUSE" or verdict.risk_multiplier <= 0.0:
-            return {"status": "PAUSED_BY_AURELIUS", "verdict": verdict.to_dict()}
+        for _, sym, sig, m15 in candidates:
+            if slots_left <= 0:
+                break
+            name, _, usd_news_sensitive = SYMBOL_META.get(sym, (sym, True, True))
+            h1 = (await client.fetch_candles(sym, granularity=3600, count=100))[:-1]
+            h4 = (await client.fetch_candles(sym, granularity=14400, count=210))[:-1]
+            h1_trend = _trend_label(ema([c.close for c in h1], 20)[-1], ema([c.close for c in h1], 50)[-1])
+            h4_trend = _trend_label(ema([c.close for c in h4], 50)[-1], ema([c.close for c in h4], 200)[-1])
 
-        # 5. Evaluate proven TrendPullbackStrategy on latest closed M15 candle
-        strat = TrendPullbackStrategy(rr_ratio=1.8)
-        signals = strat.generate_signals(m15)
-        last_idx = len(m15) - 1
-        sig = signals.get(last_idx)
-
-        if sig is None:
-            print(f"[MIDAS] No A+ TrendPullback trigger on latest closed M15 bar ({m15[-1].timestamp.strftime('%H:%M UTC')}).")
-            return {"status": "NO_SETUP", "verdict": verdict.to_dict()}
-
-        # Verify direction matches AURELIUS regime filter
-        allowed = (
-            verdict.allowed_direction == "BOTH"
-            or (sig.direction == "BUY" and verdict.allowed_direction == "LONG_ONLY")
-            or (sig.direction == "SELL" and verdict.allowed_direction == "SHORT_ONLY")
-        )
-        if not allowed:
-            print(f"[MIDAS] Signal {sig.direction} vetoed by AURELIUS ({verdict.allowed_direction}).")
-            return {"status": "VETOED_BY_AURELIUS", "signal": sig.direction, "verdict": verdict.to_dict()}
-
-        # 6. Execute Guaranteed-Risk Multiplier Trade on Deriv
-        effective_risk_pct = cfg.risk_per_trade_pct * verdict.risk_multiplier
-        stake_usd = round(max(1.0, acct.balance * (effective_risk_pct / 100.0)), 2)
-        stop_loss_usd = stake_usd
-        take_profit_usd = round(stake_usd * 1.8, 2)
-        multiplier = await client.choose_multiplier(cfg.deriv_symbol, desired=cfg.deriv_multiplier)
-
-        if dry_run:
-            print(
-                f"[DRY-RUN] Would open {sig.direction} {cfg.deriv_symbol} | "
-                f"Stake=${stake_usd:.2f} x{multiplier} | SL=${stop_loss_usd:.2f} TP=${take_profit_usd:.2f}"
+            snapshot = {
+                "symbol": f"{name} ({sym})",
+                "timeframe": "M15",
+                "price": m15[-1].close,
+                "h4_trend": h4_trend,
+                "h1_trend": h1_trend,
+                "atr_m15": round(atr(m15, 14)[-1], 5),
+                "adx_m15": round(adx(m15, 14)[-1], 2),
+                "rsi_m15": round(rsi([c.close for c in m15], 14)[-1], 2),
+                "candidate_direction": sig.direction,
+                "open_positions": len(open_contracts) + len(opened),
+                "daily_pnl_pct": round((today_pnl / acct.balance) * 100.0, 2) if acct.balance > 0 else 0.0,
+            }
+            verdict = advisor.advise(
+                snapshot,
+                force_refresh=True,
+                now_utc=now,
+                skip_news_guard=not usd_news_sensitive,
             )
-            return {"status": "DRY_RUN_SIGNAL", "direction": sig.direction, "stake_usd": stake_usd}
+            print(
+                f"  [AURELIUS #{verdict.decision_id} :: {sym}] {verdict.regime} | {verdict.allowed_direction} | "
+                f"Risk x{verdict.risk_multiplier:.2f} | {verdict.reason}"
+            )
 
-        buy = await client.open_multiplier_trade(
-            symbol=cfg.deriv_symbol,
-            direction=sig.direction,
-            stake_usd=stake_usd,
-            multiplier=multiplier,
-            stop_loss_usd=stop_loss_usd,
-            take_profit_usd=take_profit_usd,
-            currency=acct.currency,
-        )
-        cid = buy.get("contract_id")
-        msg = (
-            f"[{cfg.project_name} {mode_tag}] OPENED {sig.direction} {cfg.deriv_symbol} #{cid}\n"
-            f"Stake: ${stake_usd:.2f} (x{multiplier}) | SL: ${stop_loss_usd:.2f} | TP: ${take_profit_usd:.2f}\n"
-            f"Setup: {sig.reason}\n"
-            f"AURELIUS: {verdict.regime} — {verdict.reason}"
-        )
-        print(msg)
-        send_notifications(cfg, msg)
-        return {"status": "TRADE_OPENED", "contract_id": cid, "direction": sig.direction, "stake_usd": stake_usd}
+            allowed = (
+                not verdict.block_new_trades
+                and verdict.risk_multiplier > 0.0
+                and (
+                    verdict.allowed_direction == "BOTH"
+                    or (sig.direction == "BUY" and verdict.allowed_direction == "LONG_ONLY")
+                    or (sig.direction == "SELL" and verdict.allowed_direction == "SHORT_ONLY")
+                )
+            )
+            if not allowed:
+                print(f"  [VETO] {sym} {sig.direction} blocked by AURELIUS ({verdict.allowed_direction}).")
+                continue
+
+            effective_risk_pct = cfg.risk_per_trade_pct * verdict.risk_multiplier
+            stake_usd = round(max(1.0, acct.balance * (effective_risk_pct / 100.0)), 2)
+            stop_loss_usd = stake_usd
+            take_profit_usd = round(stake_usd * 1.8, 2)
+            multiplier = await client.choose_multiplier(sym, desired=cfg.deriv_multiplier)
+
+            if dry_run:
+                print(
+                    f"  [DRY-RUN] Would open {sig.direction} {name} ({sym}) | "
+                    f"Stake=${stake_usd:.2f} x{multiplier} | SL=${stop_loss_usd:.2f} TP=${take_profit_usd:.2f}"
+                )
+                opened.append({"symbol": sym, "direction": sig.direction, "dry_run": True})
+                slots_left -= 1
+                continue
+
+            buy = await client.open_multiplier_trade(
+                symbol=sym,
+                direction=sig.direction,
+                stake_usd=stake_usd,
+                multiplier=multiplier,
+                stop_loss_usd=stop_loss_usd,
+                take_profit_usd=take_profit_usd,
+                currency=acct.currency,
+            )
+            cid = buy.get("contract_id")
+            msg = (
+                f"[{cfg.project_name} {mode_tag}] OPENED {sig.direction} {name} ({sym}) #{cid}\n"
+                f"Stake: ${stake_usd:.2f} (x{multiplier}) | SL: ${stop_loss_usd:.2f} | TP: ${take_profit_usd:.2f}\n"
+                f"Setup: {sig.reason}\n"
+                f"AURELIUS: {verdict.regime} — {verdict.reason}"
+            )
+            print(" ", msg.replace("\n", " | "))
+            send_notifications(cfg, msg)
+            opened.append({"symbol": sym, "contract_id": cid, "direction": sig.direction, "stake_usd": stake_usd})
+            slots_left -= 1
+
+        return {"status": "OPENED" if opened else "CANDIDATES_VETOED", "opened": opened, "scanned": len(active_symbols)}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Project AURUM — Stateless Cloud Deriv Runner")
+    parser = argparse.ArgumentParser(description="Project AURUM — Multi-Asset Cloud Deriv Runner")
     parser.add_argument("--dry-run", action="store_true", help="Analyze & signal without placing orders")
-    parser.add_argument("--ignore-session", action="store_true", help="Allow running outside 07-19 UTC for testing")
+    parser.add_argument("--ignore-session", action="store_true", help="Scan all 9 markets regardless of UTC hour")
     args = parser.parse_args()
     asyncio.run(run_cycle(dry_run=args.dry_run, ignore_session=args.ignore_session))
 

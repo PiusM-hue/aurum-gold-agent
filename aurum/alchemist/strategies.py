@@ -50,10 +50,14 @@ class TrendPullbackStrategy:
         rr_ratio: float = 1.8,
         min_adx: float = 22.0,
         sl_atr_mult: float = 1.35,
+        enforce_session: bool = True,
+        min_atr_pct: float = 0.0002,
     ) -> None:
         self.rr_ratio = rr_ratio
         self.min_adx = min_adx
         self.sl_atr_mult = sl_atr_mult
+        self.enforce_session = enforce_session
+        self.min_atr_pct = min_atr_pct
 
     def generate_signals(self, candles: list[Candle]) -> dict[int, Signal]:
         if len(candles) < 210:
@@ -69,10 +73,10 @@ class TrendPullbackStrategy:
         signals: dict[int, Signal] = {}
         for i in range(205, len(candles)):
             c = candles[i]
-            if not _is_active_gold_session(c.timestamp.hour):
+            if self.enforce_session and not _is_active_gold_session(c.timestamp.hour):
                 continue
             cur_atr = atr14[i]
-            if cur_atr < 1.2 or adx14[i] < self.min_adx:
+            if c.close <= 0 or cur_atr <= 0 or (cur_atr / c.close) < self.min_atr_pct or adx14[i] < self.min_adx:
                 continue
 
             bar_range = c.high - c.low
@@ -91,14 +95,14 @@ class TrendPullbackStrategy:
                     swing_low = min(candles[j].low for j in range(i - 4, i + 1))
                     sl = min(swing_low - cur_atr * 0.25, c.close - cur_atr * self.sl_atr_mult)
                     risk = c.close - sl
-                    if 1.2 <= risk <= cur_atr * 3.0:
+                    if (cur_atr * 0.5) <= risk <= (cur_atr * 3.0):
                         tp = c.close + risk * self.rr_ratio
                         signals[i] = Signal(
                             strategy=self.name,
                             direction="BUY",
                             entry=c.close,
-                            stop_loss=round(sl, 2),
-                            take_profit=round(tp, 2),
+                            stop_loss=round(sl, 5),
+                            take_profit=round(tp, 5),
                             confluence_score=min(1.0, 0.65 + (adx14[i] - self.min_adx) / 60.0),
                             reason=f"Bull EMA stack + pullback bounce (ADX={adx14[i]:.1f}, RSI={rsi14[i]:.1f})",
                         )
@@ -113,14 +117,14 @@ class TrendPullbackStrategy:
                     swing_high = max(candles[j].high for j in range(i - 4, i + 1))
                     sl = max(swing_high + cur_atr * 0.25, c.close + cur_atr * self.sl_atr_mult)
                     risk = sl - c.close
-                    if 1.2 <= risk <= cur_atr * 3.0:
+                    if (cur_atr * 0.5) <= risk <= (cur_atr * 3.0):
                         tp = c.close - risk * self.rr_ratio
                         signals[i] = Signal(
                             strategy=self.name,
                             direction="SELL",
                             entry=c.close,
-                            stop_loss=round(sl, 2),
-                            take_profit=round(tp, 2),
+                            stop_loss=round(sl, 5),
+                            take_profit=round(tp, 5),
                             confluence_score=min(1.0, 0.65 + (adx14[i] - self.min_adx) / 60.0),
                             reason=f"Bear EMA stack + pullback reject (ADX={adx14[i]:.1f}, RSI={rsi14[i]:.1f})",
                         )

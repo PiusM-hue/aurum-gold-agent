@@ -18,8 +18,8 @@ from aurum.storage import AuditStore
 VALID_REGIMES = {"TRENDING_UP", "TRENDING_DOWN", "RANGING", "CHOP_AVOID", "EVENT_RISK_BLOCK"}
 VALID_DIRECTIONS = {"LONG_ONLY", "SHORT_ONLY", "BOTH", "PAUSE"}
 
-SYSTEM_PROMPT = """You are AURELIUS, a disciplined quantitative Gold (XAUUSD) regime analyst.
-Your ONLY job is to classify the current intraday market regime and filter out low-quality chop.
+SYSTEM_PROMPT = """You are AURELIUS, a disciplined quantitative multi-asset regime analyst (covering Metals, Crypto, Forex, and Derivatives).
+Your ONLY job is to classify the current intraday market regime for the instrument in the snapshot and filter out low-quality chop.
 You NEVER suggest averaging down, widening stop-losses, or forcing mediocre trades.
 
 Analyze the multi-timeframe market snapshot and return STRICT JSON matching this exact schema:
@@ -97,12 +97,17 @@ class AureliusAdvisor:
         *,
         force_refresh: bool = False,
         now_utc: datetime | None = None,
+        skip_news_guard: bool = False,
     ) -> RegimeVerdict:
         now = now_utc or datetime.now(timezone.utc)
         symbol = str(snapshot.get("symbol", self.cfg.symbol))
 
-        # 1. Deterministic Red-Folder USD News Blackout ALWAYS takes priority (zero API cost)
-        news_check = self.news_guard.check(now)
+        # 1. Deterministic Red-Folder USD News Blackout ALWAYS takes priority for USD-linked assets
+        news_check = (
+            self.news_guard.check(now)
+            if not skip_news_guard
+            else type("NC", (), {"blocked": False, "reason": "N/A (non-USD synthetic)", "next_high_impact_event": None})()
+        )
         if news_check.blocked:
             decision_id = self.store.log_decision(
                 symbol=symbol,
@@ -167,7 +172,7 @@ class AureliusAdvisor:
             enriched_snapshot["next_usd_high_impact_news"] = news_check.next_high_impact_event
 
         user_prompt = (
-            "Evaluate this live XAUUSD multi-timeframe snapshot and output strict JSON:\n"
+            f"Evaluate this live {symbol} multi-timeframe snapshot and output strict JSON:\n"
             + json.dumps(enriched_snapshot, indent=2, default=str)
         )
 

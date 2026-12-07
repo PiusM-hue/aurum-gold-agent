@@ -1,18 +1,21 @@
-name: AURUM 24/7 Cloud Trader (Deriv + Gemini)
+name: AURUM 24/7 Cloud Trader (Deriv Multi-Asset + Gemini)
 
 on:
-  # Runs automatically every 15 minutes during London & NY Gold hours (Mon-Fri 07:00-19:00 UTC)
-  # Uses ~350-450 min/month — 100% inside GitHub Actions' 2,000 free min/month!
+  # Smart $0-Forever 24/7 Schedule (~1,590 min/mo — safely inside GitHub's 2,000 free min/mo!):
+  # - Every 15 min Mon-Fri during peak London & NY sessions (07:00-19:00 UTC)
+  # - Every hour on weeknights (00:00-06:00 & 20:00-23:00 UTC) & weekends for 24/7 Crypto + Synthetics
   schedule:
     - cron: "*/15 7-19 * * 1-5"
+    - cron: "0 0-6,20-23 * * 1-5"
+    - cron: "0 * * * 0,6"
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Analyze & signal without placing real/demo orders"
+        description: "Scan & signal without placing orders"
         required: false
         default: "false"
       ignore_session:
-        description: "Allow manual test run outside 07:00-19:00 UTC"
+        description: "Scan all 9 markets regardless of UTC hour"
         required: false
         default: "true"
 
@@ -36,14 +39,15 @@ jobs:
       - name: Install lightweight cloud dependencies
         run: pip install -r requirements-cloud.txt
 
-      - name: Run AURUM Cloud Cycle (AURELIUS + MIDAS on Deriv)
+      - name: Run AURUM Multi-Asset Cloud Cycle (9 Deriv Markets + Gemini)
         env:
           LLM_PROVIDER: gemini
           LLM_MODEL: gemini-3.5-flash-lite
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DERIV_API_TOKEN: ${{ secrets.DERIV_API_TOKEN }}
           DERIV_APP_ID: ${{ secrets.DERIV_APP_ID || '1089' }}
-          DERIV_SYMBOL: frxXAUUSD
+          DERIV_WATCHLIST: "frxXAUUSD,frxXAGUSD,cryBTCUSD,cryETHUSD,frxEURUSD,frxGBPUSD,frxUSDJPY,1HZ75V,1HZ100V"
+          DERIV_MAX_OPEN_POSITIONS: "2"
           DERIV_MULTIPLIER: "100"
           # SAFETY LOCK: Keep 'false' on Demo. Flip secret DERIV_ALLOW_LIVE=true ONLY when ready for Live!
           DERIV_ALLOW_LIVE: ${{ secrets.DERIV_ALLOW_LIVE || 'false' }}
