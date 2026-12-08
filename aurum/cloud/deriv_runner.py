@@ -193,9 +193,9 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                 break
             name, _, usd_news_sensitive = SYMBOL_META.get(sym, (sym, True, True))
             h1 = (await client.fetch_candles(sym, granularity=3600, count=300))[:-1]
-            h4 = (await client.fetch_candles(sym, granularity=14400, count=500))[:-1]
+            h4 = (await client.fetch_candles(sym, granularity=14400, count=300))[:-1]
             h1_trend = _trend_label(ema([c.close for c in h1], 20)[-1], ema([c.close for c in h1], 50)[-1])
-            h4_trend = _trend_label(ema([c.close for c in h4], 50)[-1], ema([c.close for c in h4], 200)[-1])
+            h4_trend = _trend_label(ema([c.close for c in h4], 20)[-1], ema([c.close for c in h4], 50)[-1])
 
             snapshot = {
                 "symbol": f"{name} ({sym})",

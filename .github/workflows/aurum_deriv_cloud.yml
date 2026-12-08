@@ -19,9 +19,9 @@ on:
         required: false
         default: "true"
 
-# Prevent overlap AND auto-cancel any stuck zombie run so the schedule can never jam
+# Fresh group name bypasses orphaned Dec 7 outage Run #1; auto-cancel prevents future jams
 concurrency:
-  group: aurum-deriv-trader
+  group: aurum-deriv-trader-v2
   cancel-in-progress: true
 
 jobs:
