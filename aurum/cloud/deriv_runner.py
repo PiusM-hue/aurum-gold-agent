@@ -89,7 +89,34 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
             f"Balance: ${acct.balance:.2f} {acct.currency} | Scanning {len(active_symbols)}/{len(watchlist)} markets"
         )
 
-        # 1. Manage ALL existing open positions (Auto-Breakeven SL protection across portfolio)
+        # 1. Fetch today's closed trades & alert Telegram for any trade closed since the previous cycle
+        closed_today = await client.get_today_closed_trades(symbol=None)
+        today_pnl = round(sum(float(t["pnl_usd"]) for t in closed_today), 2)
+        last_loss_utc = next(
+            (t["sell_time_utc"] for t in closed_today if float(t["pnl_usd"]) < 0 and t["sell_time_utc"]),
+            None,
+        )
+        # Window matches schedule cadence (16m during 15m London/NY, 62m during hourly off-hours)
+        recent_window_min = 16 if (now.weekday() < 5 and 7 <= now.hour <= 19) else 62
+        for tx in closed_today:
+            sell_dt = tx.get("sell_time_utc")
+            if sell_dt is not None and (now - sell_dt) <= timedelta(minutes=recent_window_min):
+                pnl = float(tx["pnl_usd"])
+                outcome = "WIN" if pnl > 0 else ("BREAKEVEN" if pnl == 0 else "LOSS")
+                sym_label = next(
+                    (f"{meta[0]} ({sym})" for sym, meta in SYMBOL_META.items() if sym in tx["shortcode"]),
+                    tx["shortcode"][:24],
+                )
+                close_msg = (
+                    f"[{cfg.project_name} {mode_tag}] TRADE CLOSED: {outcome} ({pnl:+.2f} USD)\n"
+                    f"Market: {sym_label} (#{tx['contract_id']})\n"
+                    f"Stake: ${tx['buy_price']:.2f} -> Payout: ${tx['sell_price']:.2f}\n"
+                    f"Balance: ${acct.balance:.2f} | Today Net PnL: ${today_pnl:+.2f}"
+                )
+                print(" ", close_msg.replace("\n", " | "))
+                send_notifications(cfg, close_msg)
+
+        # 2. Manage ALL existing open positions (Auto-Breakeven SL protection across portfolio)
         open_contracts = await client.get_open_contracts(symbol=None)
         open_symbols: set[str] = set()
         for c in open_contracts:
@@ -114,6 +141,18 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                 print(" ", msg.replace("\n", " | "))
                 send_notifications(cfg, msg)
 
+        # Always-on London Open (07:00-07:14 UTC) & End-of-Day NY Close (19:00-19:14 UTC) Telegram Summary
+        if now.weekday() < 5 and now.hour in {7, 19} and now.minute < 15:
+            wins_n = sum(1 for t in closed_today if float(t["pnl_usd"]) > 0)
+            losses_n = sum(1 for t in closed_today if float(t["pnl_usd"]) < 0)
+            title = "London Open Pulse" if now.hour == 7 else "End-of-Day NY Close Recap"
+            send_notifications(
+                cfg,
+                f"[{cfg.project_name} {mode_tag}] {title}\n"
+                f"Balance: ${acct.balance:.2f} | Today PnL: ${today_pnl:+.2f}\n"
+                f"Today Closed: {len(closed_today)} ({wins_n}W / {losses_n}L) | Open Now: {len(open_contracts)}",
+            )
+
         if len(open_contracts) >= cfg.deriv_max_open_positions:
             print(
                 f"[MIDAS SHIELD] Portfolio cap reached ({len(open_contracts)}/{cfg.deriv_max_open_positions} open). "
@@ -121,8 +160,7 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
             )
             return {"status": "PORTFOLIO_CAP_REACHED", "open_positions": len(open_contracts)}
 
-        # 2. Global Daily Max Drawdown Kill-Switch & Post-Loss Cooldown
-        today_pnl, last_loss_utc = await client.get_today_pnl_and_last_loss(symbol=None)
+        # 3. Global Daily Max Drawdown Kill-Switch & Post-Loss Cooldown
         max_loss_usd = acct.balance * (cfg.daily_max_drawdown_pct / 100.0)
         if today_pnl <= -max_loss_usd and max_loss_usd > 0:
             print(f"[MIDAS SHIELD] Global daily DD kill-switch active (today PnL=${today_pnl:.2f} <= -${max_loss_usd:.2f}).")
@@ -171,15 +209,6 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
 
         if not candidates:
             print(f"[MIDAS] Scanned {len(active_symbols)} markets cleanly — 0 A+ setups right now (0 Gemini calls used).")
-            # Twice-daily Telegram liveness pulse at London Open (07:00-07:14 UTC) & NY Close (19:00-19:14 UTC)
-            if now.hour in {7, 19} and now.minute < 15:
-                pulse_label = "London Open" if now.hour == 7 else "NY Close"
-                send_notifications(
-                    cfg,
-                    f"[{cfg.project_name} {mode_tag}] {pulse_label} Pulse\n"
-                    f"Balance: ${acct.balance:.2f} | Today PnL: ${today_pnl:+.2f}\n"
-                    f"Status: Active & scanning {len(active_symbols)}/9 markets (0 open trades).",
-                )
             return {"status": "NO_SETUPS", "scanned": len(active_symbols)}
 
         # Rank candidates by highest confluence score and evaluate with AURELIUS (Gemini)

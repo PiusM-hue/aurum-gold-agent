@@ -253,8 +253,8 @@ class DerivClient:
             )
         return result
 
-    async def get_today_pnl_and_last_loss(self, symbol: str | None = None) -> tuple[float, datetime | None]:
-        """Return (today_realized_pnl_usd, last_loss_close_utc) across a symbol or full account."""
+    async def get_today_closed_trades(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Return today's closed UTC transactions from Deriv profit_table (newest first)."""
         now = datetime.now(timezone.utc)
         day_start = int(datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp())
         resp = await self._call(
@@ -266,16 +266,31 @@ class DerivClient:
             }
         )
         txs = resp.get("profit_table", {}).get("transactions") or []
-        today_pnl = 0.0
-        last_loss_utc: datetime | None = None
+        closed: list[dict[str, Any]] = []
         for tx in txs:
             shortcode = str(tx.get("shortcode", ""))
             if symbol and symbol not in shortcode:
                 continue
-            pnl = float(tx.get("sell_price", 0.0)) - float(tx.get("buy_price", 0.0))
-            today_pnl += pnl
-            if pnl < 0 and last_loss_utc is None and tx.get("sell_time"):
-                last_loss_utc = datetime.fromtimestamp(int(tx["sell_time"]), tz=timezone.utc)
+            buy_p = float(tx.get("buy_price", 0.0))
+            sell_p = float(tx.get("sell_price", 0.0))
+            sell_epoch = int(tx["sell_time"]) if tx.get("sell_time") else 0
+            closed.append(
+                {
+                    "contract_id": tx.get("contract_id"),
+                    "shortcode": shortcode,
+                    "buy_price": buy_p,
+                    "sell_price": sell_p,
+                    "pnl_usd": round(sell_p - buy_p, 2),
+                    "sell_time_utc": datetime.fromtimestamp(sell_epoch, tz=timezone.utc) if sell_epoch else None,
+                }
+            )
+        return closed
+
+    async def get_today_pnl_and_last_loss(self, symbol: str | None = None) -> tuple[float, datetime | None]:
+        """Return (today_realized_pnl_usd, last_loss_close_utc) across a symbol or full account."""
+        closed = await self.get_today_closed_trades(symbol=symbol)
+        today_pnl = sum(float(t["pnl_usd"]) for t in closed)
+        last_loss_utc = next((t["sell_time_utc"] for t in closed if float(t["pnl_usd"]) < 0 and t["sell_time_utc"]), None)
         return round(today_pnl, 2), last_loss_utc
 
     async def choose_multiplier(self, symbol: str, desired: int = 100) -> int:
