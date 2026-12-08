@@ -18,6 +18,7 @@ from aurum.aurelius.advisor import AureliusAdvisor
 from aurum.aurelius.news_guard import NewsEvent, NewsGuard
 from aurum.aurelius.server import create_server
 from aurum.cloud.deriv_client import select_deriv_account
+from aurum.cloud.deriv_runner import compute_shield_sl_update
 from aurum.config import AurumConfig
 from aurum.storage import AuditStore
 
@@ -163,6 +164,24 @@ class TestAureliusAdvisor(unittest.TestCase):
         live_acct = select_deriv_account(both, allow_live=True)
         self.assertFalse(live_acct.is_virtual)
         self.assertEqual(live_acct.account_id, "DOT900099")
+
+    def test_stepped_risk_shield_and_pre_news_guard(self) -> None:
+        # Below +0.5R -> no change
+        self.assertIsNone(compute_shield_sl_update(stake_usd=100.0, current_sl_usd=100.0, profit_usd=30.0))
+        # At +0.5R -> cut SL in half to $50
+        act1 = compute_shield_sl_update(stake_usd=100.0, current_sl_usd=100.0, profit_usd=52.0)
+        self.assertEqual(act1[0], 50.0)
+        # Already at $50 SL and profit $60 (< 0.8R) -> no duplicate update
+        self.assertIsNone(compute_shield_sl_update(stake_usd=100.0, current_sl_usd=50.0, profit_usd=60.0))
+        # At +0.8R -> lock Breakeven $0.50
+        act2 = compute_shield_sl_update(stake_usd=100.0, current_sl_usd=50.0, profit_usd=82.0)
+        self.assertEqual(act2[0], 0.50)
+        # Pre-News guard at +0.4R -> immediate Breakeven $0.50
+        act3 = compute_shield_sl_update(
+            stake_usd=100.0, current_sl_usd=100.0, profit_usd=42.0, news_blackout_active=True
+        )
+        self.assertEqual(act3[0], 0.50)
+        self.assertIn("PRE-NEWS", act3[1])
 
     def test_http_server_and_auditor_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -25,8 +25,43 @@ from aurum.alchemist.auditor import send_notifications
 from aurum.alchemist.data import adx, atr, ema, rsi
 from aurum.alchemist.strategies import TrendPullbackStrategy
 from aurum.aurelius.advisor import AureliusAdvisor
+from aurum.aurelius.news_guard import NewsGuard
 from aurum.cloud.deriv_client import DerivClient
 from aurum.config import AurumConfig
+
+
+def compute_shield_sl_update(
+    *,
+    stake_usd: float,
+    current_sl_usd: float | None,
+    profit_usd: float,
+    auto_breakeven_r: float = 0.8,
+    step_half_r: float = 0.5,
+    news_blackout_active: bool = False,
+) -> tuple[float, str] | None:
+    """Return (new_stop_loss_usd, label) if Stepped Risk Shield should tighten SL, else None.
+
+    Uses initial stake_usd as the fixed 1.0R reference so tightening SL at +0.5R
+    never shifts the +0.8R Breakeven threshold.
+    """
+    if stake_usd <= 0.50:
+        return None
+    cur_sl = stake_usd if current_sl_usd is None else current_sl_usd
+
+    # 1. Pre-News Breakeven Guard (protect green USD-linked trades before CPI/NFP/FOMC)
+    if news_blackout_active and profit_usd >= stake_usd * 0.40 and cur_sl > 0.50:
+        return 0.50, "PRE-NEWS BREAKEVEN LOCK"
+
+    # 2. Full Breakeven Lock at +0.8R
+    if profit_usd >= stake_usd * auto_breakeven_r and cur_sl > 0.50:
+        return 0.50, "BREAKEVEN LOCK (+0.8R)"
+
+    # 3. Stepped Half-Risk Shield at +0.5R (cuts worst-case loss in half)
+    half_sl = round(max(0.50, stake_usd * 0.50), 2)
+    if profit_usd >= stake_usd * step_half_r and cur_sl > half_sl + 0.05:
+        return half_sl, "STEPPED RISK SHIELD (+0.5R -> -0.5R SL)"
+
+    return None
 
 SYMBOL_META: dict[str, tuple[str, bool, bool]] = {
     # symbol: (friendly_name, is_24_7, is_usd_news_sensitive)
@@ -116,27 +151,44 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                 print(" ", close_msg.replace("\n", " | "))
                 send_notifications(cfg, close_msg)
 
-        # 2. Manage ALL existing open positions (Auto-Breakeven SL protection across portfolio)
+        # 2. Manage ALL existing open positions (Stepped Risk Shield + Pre-News BE Guard)
+        news_guard = NewsGuard(
+            enabled=cfg.news_guard_enabled,
+            calendar_url=cfg.news_calendar_url,
+            before_minutes=cfg.news_blackout_before_min,
+            after_minutes=cfg.news_blackout_after_min,
+        )
+        usd_news_blocked = news_guard.check(now).blocked
+
         open_contracts = await client.get_open_contracts(symbol=None)
         open_symbols: set[str] = set()
         for c in open_contracts:
             open_symbols.add(c.symbol)
-            name = SYMBOL_META.get(c.symbol, (c.symbol, True, False))[0]
-            risk_ref = c.stop_loss or c.buy_price
+            name, _, usd_news_sensitive = SYMBOL_META.get(c.symbol, (c.symbol, True, False))
+            cur_sl = c.stop_loss if c.stop_loss is not None else c.buy_price
             print(
                 f"  [OPEN] #{c.contract_id} {name} ({c.symbol}) {c.contract_type} | "
-                f"Stake=${c.buy_price:.2f} | PnL=${c.profit:+.2f} | SL=${risk_ref:.2f}"
+                f"Stake=${c.buy_price:.2f} | PnL=${c.profit:+.2f} | SL=${cur_sl:.2f}"
             )
-            if risk_ref > 0.50 and c.profit >= risk_ref * cfg.auto_breakeven_r and (c.stop_loss is None or c.stop_loss > 0.50):
+            shield_action = compute_shield_sl_update(
+                stake_usd=c.buy_price,
+                current_sl_usd=c.stop_loss,
+                profit_usd=c.profit,
+                auto_breakeven_r=cfg.auto_breakeven_r,
+                step_half_r=0.5,
+                news_blackout_active=(usd_news_blocked and usd_news_sensitive),
+            )
+            if shield_action is not None:
+                new_sl, shield_label = shield_action
                 if not dry_run:
                     await client.tighten_stop_loss(
                         contract_id=c.contract_id,
-                        new_stop_loss_usd=0.50,
+                        new_stop_loss_usd=new_sl,
                         take_profit_usd=c.take_profit,
                     )
                 msg = (
-                    f"[{cfg.project_name} {mode_tag}] BREAKEVEN LOCK on {name} (#{c.contract_id})\n"
-                    f"Tightened SL to $0.50 at unrealized PnL ${c.profit:+.2f}"
+                    f"[{cfg.project_name} {mode_tag}] {shield_label} on {name} (#{c.contract_id})\n"
+                    f"Tightened SL: ${cur_sl:.2f} -> ${new_sl:.2f} at floating PnL ${c.profit:+.2f}"
                 )
                 print(" ", msg.replace("\n", " | "))
                 send_notifications(cfg, msg)

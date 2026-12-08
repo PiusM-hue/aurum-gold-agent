@@ -37,6 +37,7 @@ input group "=== Hard Risk Shield (Non-Negotiable) ==="
 input double   InpRiskPerTradePct     = 1.0;                            // Max Risk Per Trade (% Equity)
 input double   InpDailyMaxDrawdownPct = 2.5;                            // Daily Loss Kill-Switch (% Equity)
 input double   InpMaxSpreadPips       = 3.5;                            // Max Allowed Spread (pips)
+input double   InpStepHalfRiskR       = 0.5;                            // Cut SL to -0.5R at X*R Profit
 input double   InpAutoBreakevenR      = 0.8;                            // Move SL to Breakeven at X*R Profit
 input double   InpBreakevenLockPips   = 1.0;                            // Extra Profit Locked on Breakeven (pips)
 input int      InpCooldownAfterLossM  = 20;                             // Cooldown After Loss (minutes)
@@ -290,22 +291,34 @@ void ManageOpenPositionBreakeven()
 
       if(type == POSITION_TYPE_BUY)
       {
-         double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-         double newSL = NormalizeDouble(openP + lockDist, _Digits);
+         double bid    = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+         double beSL   = NormalizeDouble(openP + lockDist, _Digits);
+         double halfSL = NormalizeDouble(openP - initialRisk * 0.5, _Digits);
          if(sl < openP && bid >= openP + initialRisk * InpAutoBreakevenR)
          {
-            g_trade.PositionModify(ticket, newSL, tp);
-            Print("[MIDAS SHIELD] BUY #", ticket, " locked at Breakeven (", newSL, ")");
+            g_trade.PositionModify(ticket, beSL, tp);
+            Print("[MIDAS SHIELD] BUY #", ticket, " locked at Breakeven (", beSL, ")");
+         }
+         else if(sl < halfSL - _Point && bid >= openP + initialRisk * InpStepHalfRiskR)
+         {
+            g_trade.PositionModify(ticket, halfSL, tp);
+            Print("[MIDAS SHIELD] BUY #", ticket, " stepped SL to -0.5R (", halfSL, ")");
          }
       }
       else if(type == POSITION_TYPE_SELL)
       {
-         double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-         double newSL = NormalizeDouble(openP - lockDist, _Digits);
+         double ask    = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+         double beSL   = NormalizeDouble(openP - lockDist, _Digits);
+         double halfSL = NormalizeDouble(openP + initialRisk * 0.5, _Digits);
          if(sl > openP && ask <= openP - initialRisk * InpAutoBreakevenR)
          {
-            g_trade.PositionModify(ticket, newSL, tp);
-            Print("[MIDAS SHIELD] SELL #", ticket, " locked at Breakeven (", newSL, ")");
+            g_trade.PositionModify(ticket, beSL, tp);
+            Print("[MIDAS SHIELD] SELL #", ticket, " locked at Breakeven (", beSL, ")");
+         }
+         else if(sl > halfSL + _Point && ask <= openP - initialRisk * InpStepHalfRiskR)
+         {
+            g_trade.PositionModify(ticket, halfSL, tp);
+            Print("[MIDAS SHIELD] SELL #", ticket, " stepped SL to -0.5R (", halfSL, ")");
          }
       }
    }
