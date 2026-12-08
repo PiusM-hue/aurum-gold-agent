@@ -171,6 +171,15 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
 
         if not candidates:
             print(f"[MIDAS] Scanned {len(active_symbols)} markets cleanly — 0 A+ setups right now (0 Gemini calls used).")
+            # Twice-daily Telegram liveness pulse at London Open (07:00-07:14 UTC) & NY Close (19:00-19:14 UTC)
+            if now.hour in {7, 19} and now.minute < 15:
+                pulse_label = "London Open" if now.hour == 7 else "NY Close"
+                send_notifications(
+                    cfg,
+                    f"[{cfg.project_name} {mode_tag}] {pulse_label} Pulse\n"
+                    f"Balance: ${acct.balance:.2f} | Today PnL: ${today_pnl:+.2f}\n"
+                    f"Status: Active & scanning {len(active_symbols)}/9 markets (0 open trades).",
+                )
             return {"status": "NO_SETUPS", "scanned": len(active_symbols)}
 
         # Rank candidates by highest confluence score and evaluate with AURELIUS (Gemini)

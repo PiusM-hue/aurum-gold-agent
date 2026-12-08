@@ -2,12 +2,12 @@ name: AURUM 24/7 Cloud Trader (Deriv Multi-Asset + Gemini)
 
 on:
   # Smart $0-Forever 24/7 Schedule (~1,590 min/mo — safely inside GitHub's 2,000 free min/mo!):
-  # - Every 15 min Mon-Fri during peak London & NY sessions (07:00-19:00 UTC)
-  # - Every hour on weeknights (00:00-06:00 & 20:00-23:00 UTC) & weekends for 24/7 Crypto + Synthetics
+  # Uses off-peak minutes (:02/:17/:32/:47 and :07) to avoid GitHub's congested :00 cron drops
+  # and run cleanly right after each M15 candle closes.
   schedule:
-    - cron: "*/15 7-19 * * 1-5"
-    - cron: "0 0-6,20-23 * * 1-5"
-    - cron: "0 * * * 0,6"
+    - cron: "2,17,32,47 7-19 * * 1-5"
+    - cron: "7 0-6,20-23 * * 1-5"
+    - cron: "7 * * * 0,6"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -19,10 +19,10 @@ on:
         required: false
         default: "true"
 
-# Prevent two cycles from ever overlapping
+# Prevent overlap AND auto-cancel any stuck zombie run so the schedule can never jam
 concurrency:
   group: aurum-deriv-trader
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   trade-cycle:
