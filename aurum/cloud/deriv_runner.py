@@ -38,26 +38,29 @@ def compute_shield_sl_update(
     auto_breakeven_r: float = 0.8,
     step_half_r: float = 0.5,
     news_blackout_active: bool = False,
+    min_stop_loss_usd: float | None = None,
 ) -> tuple[float, str] | None:
     """Return (new_stop_loss_usd, label) if Stepped Risk Shield should tighten SL, else None.
 
     Uses initial stake_usd as the fixed 1.0R reference so tightening SL at +0.5R
-    never shifts the +0.8R Breakeven threshold.
+    never shifts the +0.8R Breakeven threshold. Respects Deriv's per-contract
+    minimum stop-loss floor when provided.
     """
-    if stake_usd <= 0.50:
+    be_sl = round(max(0.50, min_stop_loss_usd or 0.50), 2)
+    if stake_usd <= be_sl + 0.05:
         return None
     cur_sl = stake_usd if current_sl_usd is None else current_sl_usd
 
     # 1. Pre-News Breakeven Guard (protect green USD-linked trades before CPI/NFP/FOMC)
-    if news_blackout_active and profit_usd >= stake_usd * 0.40 and cur_sl > 0.50:
-        return 0.50, "PRE-NEWS BREAKEVEN LOCK"
+    if news_blackout_active and profit_usd >= stake_usd * 0.40 and cur_sl > be_sl + 0.05:
+        return be_sl, "PRE-NEWS BREAKEVEN LOCK"
 
     # 2. Full Breakeven Lock at +0.8R
-    if profit_usd >= stake_usd * auto_breakeven_r and cur_sl > 0.50:
-        return 0.50, "BREAKEVEN LOCK (+0.8R)"
+    if profit_usd >= stake_usd * auto_breakeven_r and cur_sl > be_sl + 0.05:
+        return be_sl, "BREAKEVEN LOCK (+0.8R)"
 
     # 3. Stepped Half-Risk Shield at +0.5R (cuts worst-case loss in half)
-    half_sl = round(max(0.50, stake_usd * 0.50), 2)
+    half_sl = round(max(be_sl, stake_usd * 0.50), 2)
     if profit_usd >= stake_usd * step_half_r and cur_sl > half_sl + 0.05:
         return half_sl, "STEPPED RISK SHIELD (+0.5R -> -0.5R SL)"
 
@@ -177,18 +180,33 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                 auto_breakeven_r=cfg.auto_breakeven_r,
                 step_half_r=0.5,
                 news_blackout_active=(usd_news_blocked and usd_news_sensitive),
+                min_stop_loss_usd=c.min_stop_loss,
             )
             if shield_action is not None:
                 new_sl, shield_label = shield_action
+                applied_sl = new_sl
                 if not dry_run:
-                    await client.tighten_stop_loss(
-                        contract_id=c.contract_id,
-                        new_stop_loss_usd=new_sl,
-                        take_profit_usd=c.take_profit,
-                    )
+                    try:
+                        upd_resp = await client.tighten_stop_loss(
+                            contract_id=c.contract_id,
+                            new_stop_loss_usd=new_sl,
+                            take_profit_usd=c.take_profit,
+                            current_stop_loss_usd=cur_sl,
+                        )
+                        if upd_resp.get("_skipped_already_at_min"):
+                            print(
+                                f"  [SHIELD] #{c.contract_id} SL (${cur_sl:.2f}) already at Deriv minimum floor."
+                            )
+                            continue
+                        applied_sl = float(upd_resp.get("_applied_stop_loss_usd", new_sl))
+                    except Exception as exc:
+                        print(
+                            f"  [SHIELD WARN] Could not tighten SL on #{c.contract_id} ({c.symbol}): {exc}"
+                        )
+                        continue
                 msg = (
                     f"[{cfg.project_name} {mode_tag}] {shield_label} on {name} (#{c.contract_id})\n"
-                    f"Tightened SL: ${cur_sl:.2f} -> ${new_sl:.2f} at floating PnL ${c.profit:+.2f}"
+                    f"Tightened SL: ${cur_sl:.2f} -> ${applied_sl:.2f} at floating PnL ${c.profit:+.2f}"
                 )
                 print(" ", msg.replace("\n", " | "))
                 send_notifications(cfg, msg)

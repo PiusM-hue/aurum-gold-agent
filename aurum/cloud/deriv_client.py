@@ -9,6 +9,7 @@ Works 100% free ($0/month) on BOTH Demo and Live accounts:
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -19,6 +20,21 @@ from aurum.alchemist.data import Candle
 
 DERIV_API_BASE = "https://api.derivws.com/trading/v1/options"
 DERIV_PUBLIC_WS = "wss://api.derivws.com/trading/v1/options/ws/public"
+
+_MIN_LIMIT_RE = re.compile(r"equal to or higher than\s+([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+
+
+def parse_min_limit_amount(error_text: str) -> float | None:
+    """Extract Deriv's required minimum limit_order amount from a LimitOrderAmountTooLow error."""
+    if "LimitOrderAmountTooLow" not in error_text:
+        return None
+    match = _MIN_LIMIT_RE.search(error_text)
+    if not match:
+        return None
+    try:
+        return round(float(match.group(1)), 2)
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -42,6 +58,7 @@ class DerivOpenContract:
     profit: float
     stop_loss: float | None
     take_profit: float | None
+    min_stop_loss: float | None = None
 
 
 def _rest_request(
@@ -240,6 +257,21 @@ class DerivClient:
             lo = poc.get("limit_order") or {}
             sl_val = lo.get("stop_loss", {}).get("order_amount") if isinstance(lo.get("stop_loss"), dict) else None
             tp_val = lo.get("take_profit", {}).get("order_amount") if isinstance(lo.get("take_profit"), dict) else None
+            vp = poc.get("validation_params") or {}
+            min_sl_raw = vp.get("stop_loss", {}).get("min") if isinstance(vp.get("stop_loss"), dict) else None
+            min_sl: float | None = None
+            if min_sl_raw is not None:
+                try:
+                    min_sl = round(abs(float(min_sl_raw)), 2)
+                except (TypeError, ValueError):
+                    min_sl = None
+            if min_sl is None and poc.get("commission") is not None:
+                try:
+                    comm_val = abs(float(poc["commission"]))
+                    if comm_val > 0:
+                        min_sl = round(comm_val + 0.01, 2)
+                except (TypeError, ValueError):
+                    min_sl = None
             result.append(
                 DerivOpenContract(
                     contract_id=cid,
@@ -249,6 +281,7 @@ class DerivClient:
                     profit=float(poc.get("profit", 0.0)),
                     stop_loss=abs(float(sl_val)) if sl_val is not None else None,
                     take_profit=abs(float(tp_val)) if tp_val is not None else None,
+                    min_stop_loss=min_sl,
                 )
             )
         return result
@@ -346,14 +379,40 @@ class DerivClient:
         contract_id: int,
         new_stop_loss_usd: float,
         take_profit_usd: float | None = None,
+        current_stop_loss_usd: float | None = None,
     ) -> dict[str, Any]:
-        limit_order: dict[str, Any] = {"stop_loss": round(max(0.01, new_stop_loss_usd), 2)}
+        target_sl = round(max(0.01, new_stop_loss_usd), 2)
+        limit_order: dict[str, Any] = {"stop_loss": target_sl}
         if take_profit_usd is not None:
             limit_order["take_profit"] = round(take_profit_usd, 2)
-        return await self._call(
-            {
-                "contract_update": 1,
-                "contract_id": contract_id,
-                "limit_order": limit_order,
-            }
-        )
+        try:
+            resp = await self._call(
+                {
+                    "contract_update": 1,
+                    "contract_id": contract_id,
+                    "limit_order": limit_order,
+                }
+            )
+            resp["_applied_stop_loss_usd"] = target_sl
+            return resp
+        except RuntimeError as exc:
+            required_min = parse_min_limit_amount(str(exc))
+            if required_min is None or required_min <= target_sl:
+                raise
+            # Never widen or re-apply if the open contract's SL is already at/below Deriv's floor
+            if current_stop_loss_usd is not None and current_stop_loss_usd <= required_min + 0.05:
+                return {
+                    "_skipped_already_at_min": True,
+                    "_applied_stop_loss_usd": round(current_stop_loss_usd, 2),
+                }
+            retry_limit = dict(limit_order)
+            retry_limit["stop_loss"] = required_min
+            resp = await self._call(
+                {
+                    "contract_update": 1,
+                    "contract_id": contract_id,
+                    "limit_order": retry_limit,
+                }
+            )
+            resp["_applied_stop_loss_usd"] = required_min
+            return resp

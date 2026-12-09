@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import threading
@@ -17,7 +18,7 @@ from aurum.alchemist.strategies import LiquiditySweepStrategy, SessionBreakoutSt
 from aurum.aurelius.advisor import AureliusAdvisor
 from aurum.aurelius.news_guard import NewsEvent, NewsGuard
 from aurum.aurelius.server import create_server
-from aurum.cloud.deriv_client import select_deriv_account
+from aurum.cloud.deriv_client import DerivClient, parse_min_limit_amount, select_deriv_account
 from aurum.cloud.deriv_runner import compute_shield_sl_update
 from aurum.config import AurumConfig
 from aurum.storage import AuditStore
@@ -182,6 +183,67 @@ class TestAureliusAdvisor(unittest.TestCase):
         )
         self.assertEqual(act3[0], 0.50)
         self.assertIn("PRE-NEWS", act3[1])
+
+        # Respects Deriv's dynamic per-contract minimum Stop-Loss (e.g. $4.58 on 1HZ100V)
+        act4 = compute_shield_sl_update(
+            stake_usd=89.10, current_sl_usd=89.10, profit_usd=82.02, min_stop_loss_usd=4.58
+        )
+        self.assertIsNotNone(act4)
+        self.assertEqual(act4[0], 4.58)
+        # Once tightened to $4.58, subsequent cycles must NOT re-trigger duplicate updates
+        self.assertIsNone(
+            compute_shield_sl_update(
+                stake_usd=89.10, current_sl_usd=4.58, profit_usd=104.38, min_stop_loss_usd=4.58
+            )
+        )
+
+    def test_deriv_min_sl_error_parsing_and_auto_recovery(self) -> None:
+        self.assertEqual(
+            parse_min_limit_amount(
+                "Deriv API error [LimitOrderAmountTooLow]: Enter an amount equal to or higher than 4.58."
+            ),
+            4.58,
+        )
+        self.assertIsNone(parse_min_limit_amount("Deriv API error [OtherError]: something else"))
+
+        calls: list[dict] = []
+
+        class FakeDerivClient(DerivClient):
+            async def _call(self, payload: dict) -> dict:
+                calls.append(payload)
+                sl = payload["limit_order"]["stop_loss"]
+                if sl < 4.58:
+                    raise RuntimeError(
+                        "Deriv API error [LimitOrderAmountTooLow]: Enter an amount equal to or higher than 4.58."
+                    )
+                return {"contract_update": {"stop_loss": {"order_amount": sl}}}
+
+        fake = FakeDerivClient()
+        # 1. Auto-recovers when current SL ($89.10) > required min ($4.58)
+        resp = asyncio.run(
+            fake.tighten_stop_loss(
+                contract_id=23249287919,
+                new_stop_loss_usd=0.50,
+                take_profit_usd=160.38,
+                current_stop_loss_usd=89.10,
+            )
+        )
+        self.assertEqual(resp["_applied_stop_loss_usd"], 4.58)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["limit_order"]["stop_loss"], 4.58)
+
+        # 2. Skips cleanly without widening/spamming if current SL is already at Deriv's floor ($4.58)
+        calls.clear()
+        resp2 = asyncio.run(
+            fake.tighten_stop_loss(
+                contract_id=23249287919,
+                new_stop_loss_usd=0.50,
+                take_profit_usd=160.38,
+                current_stop_loss_usd=4.58,
+            )
+        )
+        self.assertTrue(resp2.get("_skipped_already_at_min"))
+        self.assertEqual(len(calls), 1)
 
     def test_http_server_and_auditor_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
