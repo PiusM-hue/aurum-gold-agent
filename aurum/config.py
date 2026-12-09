@@ -105,6 +105,10 @@ class AurumConfig:
     deriv_multiplier: int = 100
     deriv_allow_live: bool = False
 
+    # Persistent Adaptive Trade Memory ("observe" | "active" | "off")
+    memory_mode: str = "observe"
+    memory_path: Path = Path("data/aurum_memory.json")
+
     @classmethod
     def load(cls, env_path: str | Path = ".env") -> "AurumConfig":
         load_dotenv(env_path)
@@ -154,4 +158,6 @@ class AurumConfig:
             deriv_max_open_positions=_env_int("DERIV_MAX_OPEN_POSITIONS", 2),
             deriv_multiplier=_env_int("DERIV_MULTIPLIER", 100),
             deriv_allow_live=_env_bool("DERIV_ALLOW_LIVE", False),
+            memory_mode=os.environ.get("MEMORY_MODE", "observe").strip().lower(),
+            memory_path=Path(os.environ.get("MEMORY_PATH", "data/aurum_memory.json")),
         )

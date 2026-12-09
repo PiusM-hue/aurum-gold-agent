@@ -23,6 +23,7 @@ data/*.parquet
 data/*.sqlite
 data/*.sqlite3
 data/*.db
+data/aurum_memory.json
 logs/
 *.log
 reports/*.html

@@ -286,15 +286,21 @@ class DerivClient:
             )
         return result
 
-    async def get_today_closed_trades(self, symbol: str | None = None) -> list[dict[str, Any]]:
-        """Return today's closed UTC transactions from Deriv profit_table (newest first)."""
+    async def get_recent_closed_trades(
+        self,
+        *,
+        days: int = 7,
+        symbol: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return recent closed UTC transactions from Deriv profit_table (newest first)."""
         now = datetime.now(timezone.utc)
-        day_start = int(datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp())
+        start_ts = int(now.timestamp()) - max(1, days) * 86400
         resp = await self._call(
             {
                 "profit_table": 1,
-                "date_from": day_start,
-                "limit": 50,
+                "date_from": start_ts,
+                "limit": limit,
                 "sort": "DESC",
             }
         )
@@ -318,6 +324,13 @@ class DerivClient:
                 }
             )
         return closed
+
+    async def get_today_closed_trades(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Return today's closed UTC transactions from Deriv profit_table (newest first)."""
+        now = datetime.now(timezone.utc)
+        day_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+        recent = await self.get_recent_closed_trades(days=2, symbol=symbol, limit=50)
+        return [t for t in recent if t["sell_time_utc"] is not None and t["sell_time_utc"] >= day_start]
 
     async def get_today_pnl_and_last_loss(self, symbol: str | None = None) -> tuple[float, datetime | None]:
         """Return (today_realized_pnl_usd, last_loss_close_utc) across a symbol or full account."""

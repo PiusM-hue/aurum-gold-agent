@@ -28,8 +28,21 @@ jobs:
   trade-cycle:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore persistent AURUM Memory (memory-state branch)
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin memory-state >/dev/null 2>&1; then
+            git fetch origin memory-state:refs/remotes/origin/memory-state
+            git show origin/memory-state:aurum_memory.json > data/aurum_memory.json
+            echo "Restored data/aurum_memory.json from memory-state branch."
+          else
+            echo "No memory-state branch yet; starting fresh ledger."
+          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -51,6 +64,9 @@ jobs:
           DERIV_MULTIPLIER: "100"
           # SAFETY LOCK: Keep 'false' on Demo. Flip secret DERIV_ALLOW_LIVE=true ONLY when ready for Live!
           DERIV_ALLOW_LIVE: ${{ secrets.DERIV_ALLOW_LIVE || 'false' }}
+          # LEARNING CURVE: Starts in 'observe' (journal + lessons + shadow recaps); flip secret AURUM_MEMORY_MODE=active when proven!
+          MEMORY_MODE: ${{ secrets.AURUM_MEMORY_MODE || 'observe' }}
+          MEMORY_PATH: "data/aurum_memory.json"
           RISK_PER_TRADE_PCT: "1.0"
           DAILY_MAX_DRAWDOWN_PCT: "2.5"
           COOLDOWN_AFTER_LOSS_MIN: "20"
@@ -64,3 +80,31 @@ jobs:
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           if [ "${{ github.event.inputs.ignore_session }}" = "true" ]; then ARGS="$ARGS --ignore-session"; fi
           python -m aurum.cloud.deriv_runner $ARGS
+
+      - name: Persist updated AURUM Memory (memory-state branch)
+        if: always() && github.event.inputs.dry_run != 'true'
+        run: |
+          if [ ! -f data/aurum_memory.json ]; then
+            echo "No memory file generated; skipping sync."
+            exit 0
+          fi
+          TMP_DIR=$(mktemp -d)
+          cp data/aurum_memory.json "$TMP_DIR/aurum_memory.json"
+          if git ls-remote --exit-code --heads origin memory-state >/dev/null 2>&1; then
+            git fetch origin memory-state:refs/remotes/origin/memory-state
+            git worktree add "$TMP_DIR/wt" origin/memory-state
+          else
+            git worktree add --orphan -b memory-state "$TMP_DIR/wt"
+          fi
+          cp "$TMP_DIR/aurum_memory.json" "$TMP_DIR/wt/aurum_memory.json"
+          cd "$TMP_DIR/wt"
+          git config user.name "AURUM Memory Bot"
+          git config user.email "aurum-memory@users.noreply.github.com"
+          git add aurum_memory.json
+          if git diff --cached --quiet; then
+            echo "Memory ledger unchanged; no commit needed."
+          else
+            git commit -m "chore(memory): update AURUM trade journal & lessons [skip ci]"
+            git push origin HEAD:refs/heads/memory-state
+            echo "Synced updated aurum_memory.json to memory-state branch."
+          fi

@@ -16,6 +16,7 @@ from aurum.alchemist.backtester import BacktestConfig, run_backtest
 from aurum.alchemist.data import adx, atr, ema, generate_synthetic_xauusd, rsi
 from aurum.alchemist.strategies import LiquiditySweepStrategy, SessionBreakoutStrategy, TrendPullbackStrategy
 from aurum.aurelius.advisor import AureliusAdvisor
+from aurum.aurelius.memory import MemoryLedger, compute_market_scorecard
 from aurum.aurelius.news_guard import NewsEvent, NewsGuard
 from aurum.aurelius.server import create_server
 from aurum.cloud.deriv_client import DerivClient, parse_min_limit_amount, select_deriv_account
@@ -244,6 +245,99 @@ class TestAureliusAdvisor(unittest.TestCase):
         )
         self.assertTrue(resp2.get("_skipped_already_at_min"))
         self.assertEqual(len(calls), 1)
+
+    def test_memory_ledger_append_only_tiers_and_weekly_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _make_test_config(tmp, provider="mock")
+            mem_path = Path(tmp) / "aurum_memory.json"
+            ledger = MemoryLedger(mem_path)
+
+            # 1. Record an open trade, persist, reload, and reconcile its close
+            ledger.record_open_trade(
+                contract_id="23249287919",
+                symbol="1HZ100V",
+                friendly_name="Volatility 100 (1s)",
+                direction="BUY",
+                stake_usd=89.10,
+                multiplier=100,
+                entry_price=2369.11,
+                snapshot={"h4_trend": "BULL", "h1_trend": "BULL", "adx_m15": 24.8, "rsi_m15": 62.2},
+                setup_reason="Bull EMA stack + pullback bounce",
+                confluence_score=0.70,
+                aurelius_regime="TRENDING_UP",
+                aurelius_reason="H4 and H1 aligned bullish",
+                aurelius_risk_mult=0.90,
+                memory_mode="observe",
+                opened_at_utc=datetime(2026, 12, 9, 7, 17, tzinfo=timezone.utc),
+            )
+            ledger.save()
+
+            reloaded = MemoryLedger(mem_path)
+            self.assertIn("23249287919", reloaded.get_open_trade_ids())
+            rec = reloaded.reconcile_closed_trade(
+                cfg=cfg,
+                contract_id="23249287919",
+                symbol="1HZ100V",
+                friendly_name="Volatility 100 (1s)",
+                buy_price_usd=89.10,
+                sell_price_usd=249.75,
+                pnl_usd=160.65,
+                closed_at_utc=datetime(2026, 12, 9, 11, 29, tzinfo=timezone.utc),
+                direction="BUY",
+            )
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec["outcome"], "WIN")
+            self.assertEqual(rec["scorecard"].tier, "LEARNING")  # 1/5 sample -> no overreaction!
+            # Duplicate reconciliation must be ignored cleanly
+            self.assertIsNone(
+                reloaded.reconcile_closed_trade(
+                    cfg=cfg,
+                    contract_id="23249287919",
+                    symbol="1HZ100V",
+                    friendly_name="Volatility 100 (1s)",
+                    buy_price_usd=89.10,
+                    sell_price_usd=249.75,
+                    pnl_usd=160.65,
+                )
+            )
+
+            # 2. Demotion to PROBATION (0.50x) after 5 poor trades & logged tier_change
+            for idx in range(5):
+                pnl = -100.0 if idx != 1 else 50.0
+                reloaded.reconcile_closed_trade(
+                    cfg=cfg,
+                    contract_id=f"900{idx}",
+                    symbol="frxXAGUSD",
+                    friendly_name="Silver/USD",
+                    buy_price_usd=100.0,
+                    sell_price_usd=100.0 + pnl,
+                    pnl_usd=pnl,
+                    closed_at_utc=datetime(2026, 12, 9, 12 + idx, 0, tzinfo=timezone.utc),
+                    direction="BUY",
+                )
+            silver_sc = reloaded.scorecard("frxXAGUSD")
+            self.assertEqual(silver_sc.tier, "PROBATION")
+            self.assertEqual(silver_sc.allocation_mult, 0.50)
+            self.assertLess(silver_sc.priority_weight, 0.0)
+            self.assertTrue(any(tc["symbol"] == "frxXAGUSD" and tc["new_tier"] == "PROBATION" for tc in reloaded.data["tier_changes"]))
+
+            # 3. Promotion to LEADER (1.00x, +priority) after 8 strong trades
+            gold_trades = [
+                {"symbol": "frxXAUUSD", "status": "CLOSED", "pnl_usd": 180.0 if i % 2 == 0 else -100.0, "r_multiple": 1.8 if i % 2 == 0 else -1.0}
+                for i in range(8)
+            ]
+            gold_sc = compute_market_scorecard("frxXAUUSD", gold_trades)
+            self.assertEqual(gold_sc.tier, "LEADER")
+            self.assertEqual(gold_sc.allocation_mult, 1.00)
+            self.assertGreater(gold_sc.priority_weight, 0.0)
+
+            # 4. Weekly Sunday audit fires once per ISO week and deduplicates
+            sun_18 = datetime(2026, 12, 13, 18, 7, tzinfo=timezone.utc)
+            audit1 = reloaded.maybe_build_weekly_audit(sun_18, mode="observe", symbols=["1HZ100V", "frxXAGUSD"])
+            self.assertIsNotNone(audit1)
+            self.assertIn("AURUM WEEKLY LEARNING AUDIT", audit1)
+            audit2 = reloaded.maybe_build_weekly_audit(sun_18 + timedelta(minutes=15), mode="observe", symbols=["1HZ100V", "frxXAGUSD"])
+            self.assertIsNone(audit2)
 
     def test_http_server_and_auditor_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

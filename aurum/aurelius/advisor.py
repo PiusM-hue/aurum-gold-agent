@@ -37,6 +37,7 @@ Decision rules:
 - If H4 and H1 are cleanly aligned bearish with healthy momentum (ADX >= 18) -> regime="TRENDING_DOWN", allowed_direction="SHORT_ONLY", risk_multiplier=0.85 to 1.0, block_new_trades=false.
 - If H4 lags behind a strong fresh H1/M15 trend transition (ADX >= 25 and H1 matches candidate_direction) -> approve in the H1 direction at REDUCED risk (risk_multiplier=0.5, block_new_trades=false) so fresh trends are captured safely at half size.
 - If H4 and H1 conflict AND ADX < 25 -> set regime="CHOP_AVOID", allowed_direction="PAUSE", risk_multiplier=0.0, block_new_trades=true.
+- If `symbol_memory` is present in the snapshot, treat it as ADDITIVE institutional experience (never discard core structural rules, never scale risk above 1.0): if recent lessons flag a repeated trap pattern matching the current setup, veto (`PAUSE`) or scale risk down; if the symbol is a proven LEADER with clean alignment, maintain full confidence.
 - Output ONLY valid JSON. No markdown fences, no extra commentary."""
 
 
