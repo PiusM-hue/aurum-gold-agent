@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-10T06:07:26.480664+00:00",
+  "updated_at_utc": "2026-12-10T07:02:35.686794+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -125,7 +125,7 @@
       "symbol": "1HZ100V",
       "friendly_name": "Volatility 100 (1s)",
       "direction": "BUY",
-      "status": "OPEN",
+      "status": "CLOSED",
       "opened_at_utc": "2026-12-10T06:07:22.771216+00:00",
       "utc_hour": 6,
       "stake_usd": 98.6,
@@ -142,7 +142,14 @@
       "aurelius_reason": "H4 and H1 are cleanly aligned bullish with strong M15 momentum and ADX above 18.",
       "aurelius_risk_mult": 1.0,
       "memory_mode": "observe",
-      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (1/5 trades, Net $+160.65)"
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (1/5 trades, Net $+160.65)",
+      "closed_at_utc": "2026-12-10T06:39:37+00:00",
+      "sell_price_usd": 276.47,
+      "pnl_usd": 177.87,
+      "r_multiple": 1.8,
+      "outcome": "WIN",
+      "hold_minutes": 32,
+      "post_mortem_lesson": "Multi-timeframe bullish alignment with strong ADX and healthy RSI momentum optimizes trend-following entries and secures win."
     }
   ],
   "lessons": [
@@ -172,6 +179,15 @@
       "pnl_usd": -99.6,
       "r_multiple": -1.0,
       "lesson": "M15 ADX below 25 signaled insufficient trend strength despite H4/H1 alignment, leading to a failed pullback bounce."
+    },
+    {
+      "timestamp_utc": "2026-12-10T06:39:37+00:00",
+      "contract_id": "23356232499",
+      "symbol": "UNKNOWN",
+      "outcome": "WIN",
+      "pnl_usd": 177.87,
+      "r_multiple": 1.8,
+      "lesson": "Multi-timeframe bullish alignment with strong ADX and healthy RSI momentum optimizes trend-following entries and secures win."
     }
   ],
   "tier_state": {
@@ -200,7 +216,7 @@
       "closed_trades": 0,
       "profit_factor": 0.0,
       "net_pnl_usd": 0.0,
-      "updated_at_utc": "2026-12-09T19:00:10+00:00"
+      "updated_at_utc": "2026-12-10T06:39:37+00:00"
     }
   },
   "tier_changes": [],
