@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-10T07:02:35.686794+00:00",
+  "updated_at_utc": "2026-12-10T17:17:36.172457+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -150,6 +150,30 @@
       "outcome": "WIN",
       "hold_minutes": 32,
       "post_mortem_lesson": "Multi-timeframe bullish alignment with strong ADX and healthy RSI momentum optimizes trend-following entries and secures win."
+    },
+    {
+      "contract_id": "23411229059",
+      "symbol": "1HZ75V",
+      "friendly_name": "Volatility 75 (1s)",
+      "direction": "SELL",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-10T17:17:28.272563+00:00",
+      "utc_hour": 17,
+      "stake_usd": 100.38,
+      "multiplier": 100,
+      "entry_price": 2530.21,
+      "h4_trend": "BEAR",
+      "h1_trend": "BEAR",
+      "adx_m15": 23.82,
+      "rsi_m15": 43.6,
+      "atr_m15": 16.24132,
+      "confluence_score": 0.68,
+      "setup_reason": "Bear EMA stack + pullback reject (ADX=23.8, RSI=43.6)",
+      "aurelius_regime": "TRENDING_DOWN",
+      "aurelius_reason": "H4 and H1 are cleanly aligned bearish with healthy momentum supporting short continuation.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)"
     }
   ],
   "lessons": [
