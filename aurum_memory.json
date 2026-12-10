@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-10T17:17:36.172457+00:00",
+  "updated_at_utc": "2026-12-10T18:02:33.868447+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -156,7 +156,7 @@
       "symbol": "1HZ75V",
       "friendly_name": "Volatility 75 (1s)",
       "direction": "SELL",
-      "status": "OPEN",
+      "status": "CLOSED",
       "opened_at_utc": "2026-12-10T17:17:28.272563+00:00",
       "utc_hour": 17,
       "stake_usd": 100.38,
@@ -173,7 +173,14 @@
       "aurelius_reason": "H4 and H1 are cleanly aligned bearish with healthy momentum supporting short continuation.",
       "aurelius_risk_mult": 1.0,
       "memory_mode": "observe",
-      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)"
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)",
+      "closed_at_utc": "2026-12-10T17:52:18+00:00",
+      "sell_price_usd": 0.0,
+      "pnl_usd": -100.38,
+      "r_multiple": -1.0,
+      "outcome": "LOSS",
+      "hold_minutes": 34,
+      "post_mortem_lesson": "Low M15 ADX below 25 failed to sustain the bearish continuation despite multi-timeframe trend alignment. Wait for stronger momentum."
     }
   ],
   "lessons": [
@@ -212,6 +219,15 @@
       "pnl_usd": 177.87,
       "r_multiple": 1.8,
       "lesson": "Multi-timeframe bullish alignment with strong ADX and healthy RSI momentum optimizes trend-following entries and secures win."
+    },
+    {
+      "timestamp_utc": "2026-12-10T17:52:18+00:00",
+      "contract_id": "23411229059",
+      "symbol": "UNKNOWN",
+      "outcome": "LOSS",
+      "pnl_usd": -100.38,
+      "r_multiple": -1.0,
+      "lesson": "Low M15 ADX below 25 failed to sustain the bearish continuation despite multi-timeframe trend alignment. Wait for stronger momentum."
     }
   ],
   "tier_state": {
@@ -240,7 +256,7 @@
       "closed_trades": 0,
       "profit_factor": 0.0,
       "net_pnl_usd": 0.0,
-      "updated_at_utc": "2026-12-10T06:39:37+00:00"
+      "updated_at_utc": "2026-12-10T17:52:18+00:00"
     }
   },
   "tier_changes": [],
