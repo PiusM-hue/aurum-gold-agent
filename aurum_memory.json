@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-11T10:02:41.385074+00:00",
+  "updated_at_utc": "2026-12-11T12:47:30.954487+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -212,6 +212,30 @@
       "outcome": "LOSS",
       "hold_minutes": 414,
       "post_mortem_lesson": "Despite strong trend and ADX alignment, extended 414m hold time exposed the position to adverse reversal against the lower-timeframe RSI bounce."
+    },
+    {
+      "contract_id": "23496181659",
+      "symbol": "cryBTCUSD",
+      "friendly_name": "BTC/USD",
+      "direction": "SELL",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-11T12:47:25.278220+00:00",
+      "utc_hour": 12,
+      "stake_usd": 98.86,
+      "multiplier": 100,
+      "entry_price": 46663.991,
+      "h4_trend": "BEAR",
+      "h1_trend": "BEAR",
+      "adx_m15": 22.66,
+      "rsi_m15": 45.8,
+      "atr_m15": 195.77712,
+      "confluence_score": 0.661,
+      "setup_reason": "Bear EMA stack + pullback reject (ADX=22.7, RSI=45.8)",
+      "aurelius_regime": "TRENDING_DOWN",
+      "aurelius_reason": "H4 and H1 are cleanly aligned bearish with healthy momentum matching sell candidate direction.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (1/5 trades, Net $-51.47)"
     }
   ],
   "lessons": [
