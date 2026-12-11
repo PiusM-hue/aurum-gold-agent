@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-11T12:47:30.954487+00:00",
+  "updated_at_utc": "2026-12-11T15:02:44.665407+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -218,7 +218,7 @@
       "symbol": "cryBTCUSD",
       "friendly_name": "BTC/USD",
       "direction": "SELL",
-      "status": "OPEN",
+      "status": "CLOSED",
       "opened_at_utc": "2026-12-11T12:47:25.278220+00:00",
       "utc_hour": 12,
       "stake_usd": 98.86,
@@ -235,7 +235,14 @@
       "aurelius_reason": "H4 and H1 are cleanly aligned bearish with healthy momentum matching sell candidate direction.",
       "aurelius_risk_mult": 1.0,
       "memory_mode": "observe",
-      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (1/5 trades, Net $-51.47)"
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (1/5 trades, Net $-51.47)",
+      "closed_at_utc": "2026-12-11T14:53:19+00:00",
+      "sell_price_usd": 284.08,
+      "pnl_usd": 185.22,
+      "r_multiple": 1.87,
+      "outcome": "WIN",
+      "hold_minutes": 125,
+      "post_mortem_lesson": "Multi-timeframe bear alignment on EMA stack with healthy M15 momentum generated optimal continuation."
     }
   ],
   "lessons": [
@@ -292,6 +299,15 @@
       "pnl_usd": -51.47,
       "r_multiple": -0.52,
       "lesson": "Despite strong trend and ADX alignment, extended 414m hold time exposed the position to adverse reversal against the lower-timeframe RSI bounce."
+    },
+    {
+      "timestamp_utc": "2026-12-11T14:53:19+00:00",
+      "contract_id": "23496181659",
+      "symbol": "UNKNOWN",
+      "outcome": "WIN",
+      "pnl_usd": 185.22,
+      "r_multiple": 1.87,
+      "lesson": "Multi-timeframe bear alignment on EMA stack with healthy M15 momentum generated optimal continuation."
     }
   ],
   "tier_state": {
@@ -320,7 +336,7 @@
       "closed_trades": 0,
       "profit_factor": 0.0,
       "net_pnl_usd": 0.0,
-      "updated_at_utc": "2026-12-11T10:02:02+00:00"
+      "updated_at_utc": "2026-12-11T14:53:19+00:00"
     }
   },
   "tier_changes": [],
