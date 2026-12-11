@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-10T18:02:33.868447+00:00",
+  "updated_at_utc": "2026-12-11T03:07:31.923375+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -181,6 +181,30 @@
       "outcome": "LOSS",
       "hold_minutes": 34,
       "post_mortem_lesson": "Low M15 ADX below 25 failed to sustain the bearish continuation despite multi-timeframe trend alignment. Wait for stronger momentum."
+    },
+    {
+      "contract_id": "23453413699",
+      "symbol": "cryBTCUSD",
+      "friendly_name": "BTC/USD",
+      "direction": "SELL",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-11T03:07:26.122713+00:00",
+      "utc_hour": 3,
+      "stake_usd": 99.38,
+      "multiplier": 100,
+      "entry_price": 46738.527,
+      "h4_trend": "BEAR",
+      "h1_trend": "BEAR",
+      "adx_m15": 40.96,
+      "rsi_m15": 37.2,
+      "atr_m15": 255.86632,
+      "confluence_score": 0.945,
+      "setup_reason": "Bear EMA stack + pullback reject (ADX=39.7, RSI=41.2)",
+      "aurelius_regime": "TRENDING_DOWN",
+      "aurelius_reason": "H4 and H1 are cleanly aligned bearish with strong momentum (ADX > 40), supporting short continuation.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)"
     }
   ],
   "lessons": [
