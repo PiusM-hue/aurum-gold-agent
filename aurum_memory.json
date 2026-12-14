@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-13T18:07:38.301758+00:00",
+  "updated_at_utc": "2026-12-14T11:02:37.296295+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -243,6 +243,30 @@
       "outcome": "WIN",
       "hold_minutes": 125,
       "post_mortem_lesson": "Multi-timeframe bear alignment on EMA stack with healthy M15 momentum generated optimal continuation."
+    },
+    {
+      "contract_id": "23809860439",
+      "symbol": "frxGBPUSD",
+      "friendly_name": "GBP/USD",
+      "direction": "SELL",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-14T11:02:30.815472+00:00",
+      "utc_hour": 11,
+      "stake_usd": 100.72,
+      "multiplier": 100,
+      "entry_price": 1.2889,
+      "h4_trend": "BEAR",
+      "h1_trend": "BEAR",
+      "adx_m15": 31.0,
+      "rsi_m15": 40.6,
+      "atr_m15": 0.00073,
+      "confluence_score": 0.8,
+      "setup_reason": "Bear EMA stack + pullback reject (ADX=31.0, RSI=40.6)",
+      "aurelius_regime": "TRENDING_DOWN",
+      "aurelius_reason": "H4 and H1 are cleanly aligned bearish with strong M15 momentum and an ADX of 31.0.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)"
     }
   ],
   "lessons": [
