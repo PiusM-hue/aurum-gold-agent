@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-17T09:17:33.468851+00:00",
+  "updated_at_utc": "2026-12-17T10:02:36.030189+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -280,7 +280,7 @@
       "symbol": "1HZ100V",
       "friendly_name": "Volatility 100 (1s)",
       "direction": "BUY",
-      "status": "OPEN",
+      "status": "CLOSED",
       "opened_at_utc": "2026-12-17T09:17:26.466766+00:00",
       "utc_hour": 9,
       "stake_usd": 103.07,
@@ -297,7 +297,14 @@
       "aurelius_reason": "H4 and H1 are bullish with strong M15 momentum and high ADX, confirming a clean upward trend.",
       "aurelius_risk_mult": 1.0,
       "memory_mode": "observe",
-      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (2/5 trades, Net $+338.52)"
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (2/5 trades, Net $+338.52)",
+      "closed_at_utc": "2026-12-17T09:58:57+00:00",
+      "sell_price_usd": 0.0,
+      "pnl_usd": -103.07,
+      "r_multiple": -1.0,
+      "outcome": "LOSS",
+      "hold_minutes": 41,
+      "post_mortem_lesson": "Despite high ADX and aligned trends, a 41-minute hold during an early session pullback led to full-risk failure. Refine entry triggers."
     }
   ],
   "lessons": [
@@ -372,6 +379,15 @@
       "pnl_usd": 85.86,
       "r_multiple": 0.85,
       "lesson": "Multi-timeframe bear alignment with strong ADX and optimal trend continuation timing successfully captured momentum over an extended hold."
+    },
+    {
+      "timestamp_utc": "2026-12-17T09:58:57+00:00",
+      "contract_id": "24146214079",
+      "symbol": "UNKNOWN",
+      "outcome": "LOSS",
+      "pnl_usd": -103.07,
+      "r_multiple": -1.0,
+      "lesson": "Despite high ADX and aligned trends, a 41-minute hold during an early session pullback led to full-risk failure. Refine entry triggers."
     }
   ],
   "tier_state": {
@@ -400,7 +416,7 @@
       "closed_trades": 0,
       "profit_factor": 0.0,
       "net_pnl_usd": 0.0,
-      "updated_at_utc": "2026-12-17T08:49:50+00:00"
+      "updated_at_utc": "2026-12-17T09:58:57+00:00"
     }
   },
   "tier_changes": [],
