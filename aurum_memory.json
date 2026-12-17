@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-17T08:51:49.054713+00:00",
+  "updated_at_utc": "2026-12-17T09:17:33.468851+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -274,6 +274,30 @@
       "outcome": "WIN",
       "hold_minutes": 4187,
       "post_mortem_lesson": "Multi-timeframe bear alignment with strong ADX and optimal trend continuation timing successfully captured momentum over an extended hold."
+    },
+    {
+      "contract_id": "24146214079",
+      "symbol": "1HZ100V",
+      "friendly_name": "Volatility 100 (1s)",
+      "direction": "BUY",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-17T09:17:26.466766+00:00",
+      "utc_hour": 9,
+      "stake_usd": 103.07,
+      "multiplier": 100,
+      "entry_price": 2470.35,
+      "h4_trend": "BULL",
+      "h1_trend": "BULL",
+      "adx_m15": 47.71,
+      "rsi_m15": 56.21,
+      "atr_m15": 20.30266,
+      "confluence_score": 1.0,
+      "setup_reason": "Bull EMA stack + pullback bounce (ADX=47.7, RSI=56.2)",
+      "aurelius_regime": "TRENDING_UP",
+      "aurelius_reason": "H4 and H1 are bullish with strong M15 momentum and high ADX, confirming a clean upward trend.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (2/5 trades, Net $+338.52)"
     }
   ],
   "lessons": [
