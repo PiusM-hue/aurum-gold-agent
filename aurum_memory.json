@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "created_at_utc": "2026-12-09T13:17:02.157759+00:00",
-  "updated_at_utc": "2026-12-18T17:02:34.016001+00:00",
+  "updated_at_utc": "2026-12-18T17:17:51.546891+00:00",
   "trades": [
     {
       "contract_id": "23133454159",
@@ -360,6 +360,30 @@
       "outcome": "LOSS",
       "hold_minutes": 286,
       "post_mortem_lesson": "M15 ADX at 22.5 signaled weak trend momentum; avoid shorting pullbacks below the 25 threshold to prevent range-bound whipsaws."
+    },
+    {
+      "contract_id": "24308422919",
+      "symbol": "frxEURUSD",
+      "friendly_name": "EUR/USD",
+      "direction": "SELL",
+      "status": "OPEN",
+      "opened_at_utc": "2026-12-18T17:17:32.233221+00:00",
+      "utc_hour": 17,
+      "stake_usd": 100.56,
+      "multiplier": 100,
+      "entry_price": 1.06879,
+      "h4_trend": "BEAR",
+      "h1_trend": "BEAR",
+      "adx_m15": 40.81,
+      "rsi_m15": 43.94,
+      "atr_m15": 0.00077,
+      "confluence_score": 0.964,
+      "setup_reason": "Bear EMA stack + pullback reject (ADX=40.8, RSI=43.9)",
+      "aurelius_regime": "TRENDING_DOWN",
+      "aurelius_reason": "H4 and H1 cleanly aligned bearish with strong M15 ADX momentum supporting short continuation.",
+      "aurelius_risk_mult": 1.0,
+      "memory_mode": "observe",
+      "memory_shadow_note": "OBSERVE SHADOW: LEARNING (would apply 1.00x, prio +0.00) \u2014 Gathering baseline sample (0/5 trades)"
     }
   ],
   "lessons": [
