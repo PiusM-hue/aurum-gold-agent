@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -137,14 +138,28 @@ class DerivClient:
     def _provision_authenticated_ws(self) -> tuple[DerivAccount, str]:
         if not self.token:
             raise RuntimeError("DERIV_API_TOKEN is required for authenticated Deriv sessions.")
-        acct_resp = _rest_request(
-            "GET",
-            f"{DERIV_API_BASE}/accounts",
-            token=self.token,
-            app_id=self.app_id,
-        )
-        raw_accounts = acct_resp.get("data") or []
-        account = select_deriv_account(raw_accounts, allow_live=self.allow_live)
+
+        last_err: Exception | None = None
+        account: DerivAccount | None = None
+        for attempt in range(1, 4):
+            try:
+                acct_resp = _rest_request(
+                    "GET",
+                    f"{DERIV_API_BASE}/accounts",
+                    token=self.token,
+                    app_id=self.app_id,
+                )
+                raw_accounts = acct_resp.get("data") or []
+                account = select_deriv_account(raw_accounts, allow_live=self.allow_live)
+                break
+            except Exception as err:
+                last_err = err
+                if attempt < 3:
+                    print(f"[DERIV RETRY {attempt}/3] Account check blip: {err}. Retrying in 4s...")
+                    time.sleep(4)
+
+        if account is None:
+            raise last_err or RuntimeError("Could not provision Deriv account after 3 attempts.")
 
         otp_resp = _rest_request(
             "POST",
