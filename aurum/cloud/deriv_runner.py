@@ -23,7 +23,7 @@ from typing import Any
 
 from aurum.alchemist.auditor import send_notifications
 from aurum.alchemist.data import adx, atr, ema, rsi
-from aurum.alchemist.strategies import TrendPullbackStrategy
+from aurum.alchemist.strategies import get_all_strategies
 from aurum.aurelius.advisor import AureliusAdvisor
 from aurum.aurelius.memory import MemoryLedger
 from aurum.aurelius.news_guard import NewsGuard
@@ -66,6 +66,7 @@ def compute_shield_sl_update(
         return half_sl, "STEPPED RISK SHIELD (+0.5R -> -0.5R SL)"
 
     return None
+
 
 SYMBOL_META: dict[str, tuple[str, bool, bool]] = {
     # symbol: (friendly_name, is_24_7, is_usd_news_sensitive)
@@ -330,9 +331,15 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                     continue
 
                 m15 = m15_all[:-1]  # strictly closed candles
-                strat = TrendPullbackStrategy(rr_ratio=1.8, enforce_session=False)
-                signals = strat.generate_signals(m15)
-                sig = signals.get(len(m15) - 1) or signals.get(len(m15) - 2)
+                best_sig = None
+                for strat in get_all_strategies():
+                    if hasattr(strat, "enforce_session"):
+                        strat.enforce_session = False
+                    signals = strat.generate_signals(m15)
+                    cand = signals.get(len(m15) - 1) or signals.get(len(m15) - 2)
+                    if cand is not None and (best_sig is None or cand.confluence_score > best_sig.confluence_score):
+                        best_sig = cand
+                sig = best_sig
                 cur_adx = adx(m15, 14)[-1]
                 cur_rsi = rsi([c.close for c in m15], 14)[-1]
 
@@ -347,7 +354,7 @@ async def run_cycle(*, dry_run: bool = False, ignore_session: bool = False) -> d
                         rank_score += ledger.scorecard(sym).priority_weight
                     print(
                         f"  [SCAN] {sym:<10} | Close={m15[-1].close:<10} | ADX={cur_adx:4.1f} | "
-                        f"RSI={cur_rsi:4.1f} | >>> A+ {sig.direction} CANDIDATE (score={sig.confluence_score:.2f})"
+                        f"RSI={cur_rsi:4.1f} | >>> A+ {sig.direction} CANDIDATE ({sig.strategy}, score={sig.confluence_score:.2f})"
                     )
                     candidates.append((rank_score, sym, sig, m15))
 
