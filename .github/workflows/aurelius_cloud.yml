@@ -1,9 +1,8 @@
 name: AURELIUS Cloud News & Health Pulse
 
 on:
-  # Runs every 30 minutes during London & NY Gold sessions (Mon-Fri 07:00-19:00 UTC)
-  schedule:
-    - cron: "*/30 7-19 * * 1-5"
+  # Manual-only health check: deriv_runner.py already runs NewsGuard natively on every trade cycle.
+  # Removing the redundant */30 cron saves ~572 billed GitHub Actions minutes/month on private repos.
   workflow_dispatch:
 
 jobs:
